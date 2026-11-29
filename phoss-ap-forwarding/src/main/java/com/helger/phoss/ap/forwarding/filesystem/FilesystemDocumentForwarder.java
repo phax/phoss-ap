@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.helger.annotation.Nonempty;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.io.stream.StreamHelper;
 import com.helger.base.state.ESuccess;
@@ -137,13 +138,35 @@ public class FilesystemDocumentForwarder implements IDocumentForwarder
     }
   }
 
-  private static void _writeMetadataJson (@NonNull final File aJsonFile, @NonNull final IForwardableDocument aDoc)
+  /**
+   * Write the metadata JSON sidecar. Like the SBD it is written atomically - first to a file with
+   * the extension ".tmp" that is then renamed - so that a consumer never sees a partial sidecar. A
+   * failure is logged but does not fail the forwarding.
+   *
+   * @param aJsonFile
+   *        The final sidecar file. May not be <code>null</code>.
+   * @param aDoc
+   *        The document to write the sidecar for. May not be <code>null</code>.
+   */
+  @VisibleForTesting
+  static void writeMetadataJson (@NonNull final File aJsonFile, @NonNull final IForwardableDocument aDoc)
   {
     if (aDoc.metadataJson () == null)
       return;
 
-    if (SimpleFileIO.writeFile (aJsonFile, aDoc.metadataJson ().get (), StandardCharsets.UTF_8).isFailure ())
-      LOGGER.error ("Failed to write metadata JSON to '" + aJsonFile.getAbsolutePath () + "'");
+    final File aTmpFile = new File (aJsonFile.getParentFile (), aJsonFile.getName () + ".tmp");
+    if (SimpleFileIO.writeFile (aTmpFile, aDoc.metadataJson ().get (), StandardCharsets.UTF_8).isFailure ())
+    {
+      FileOperationManager.INSTANCE.deleteFileIfExisting (aTmpFile);
+      LOGGER.error ("Failed to write metadata JSON to temporary file '" + aTmpFile.getAbsolutePath () + "'");
+      return;
+    }
+
+    if (FileOperationManager.INSTANCE.renameFile (aTmpFile, aJsonFile).isFailure ())
+    {
+      FileOperationManager.INSTANCE.deleteFile (aTmpFile);
+      LOGGER.error ("Failed to rename temporary file to metadata JSON '" + aJsonFile.getAbsolutePath () + "'");
+    }
   }
 
   @NonNull
@@ -177,7 +200,7 @@ public class FilesystemDocumentForwarder implements IDocumentForwarder
 
     LOGGER.info ("Forwarded transaction '" + aDoc.id () + "' to filesystem: '" + aFinalFile.getAbsolutePath () + "'");
 
-    _writeMetadataJson (aJsonFile, aDoc);
+    writeMetadataJson (aJsonFile, aDoc);
     return ForwardingResult.success ();
   }
 
@@ -215,7 +238,7 @@ public class FilesystemDocumentForwarder implements IDocumentForwarder
 
     LOGGER.info ("Forwarded transaction '" + aDoc.id () + "' to filesystem: '" + aFinalFile.getAbsolutePath () + "'");
 
-    _writeMetadataJson (aJsonFile, aDoc);
+    writeMetadataJson (aJsonFile, aDoc);
     return ForwardingResult.success ();
   }
 

@@ -32,7 +32,8 @@ import com.helger.base.state.ESuccess;
 import com.helger.base.timing.StopWatch;
 import com.helger.base.wrapper.Wrapper;
 import com.helger.peppol.reporting.api.CPeppolReporting;
-import com.helger.peppol.reporting.api.backend.PeppolReportingBackend;
+import com.helger.peppol.reporting.api.backend.IPeppolReportingBackend;
+import com.helger.peppol.reporting.api.backend.IPeppolReportingItemReader;
 import com.helger.peppol.reporting.api.backend.PeppolReportingBackendException;
 import com.helger.peppol.reporting.eusr.EndUserStatisticsReport;
 import com.helger.peppol.reporting.eusr.model.EUSRReportingItemAccumulator;
@@ -104,6 +105,28 @@ public final class APPeppolReportHelper
   }
 
   /**
+   * @return The reader of the Peppol Reporting backend or <code>null</code> if no backend is
+   *         initialised or if the backend cannot read the stored reporting items.
+   */
+  @Nullable
+  private static IPeppolReportingItemReader _getReportingItemReader ()
+  {
+    final IPeppolReportingBackend aBackend = APPeppolReportingBackendManager.getBackend ();
+    if (aBackend == null)
+    {
+      LOGGER.error ("No Peppol Reporting backend is available - it was not initialised");
+      return null;
+    }
+    if (aBackend instanceof final IPeppolReportingItemReader aReader)
+      return aReader;
+
+    LOGGER.error ("The Peppol Reporting backend '" +
+                  aBackend.getDisplayName () +
+                  "' cannot read reporting items, so no reports can be created");
+    return null;
+  }
+
+  /**
    * Create a Peppol Transaction Statistics Report (TSR) for the given reporting period.
    *
    * @param aYearMonth
@@ -125,13 +148,13 @@ public final class APPeppolReportHelper
     // in memory
     final TSRReportingItemAccumulator aAccumulator = new TSRReportingItemAccumulator ();
     final MutableInt aItemCount = new MutableInt (0);
-    if (PeppolReportingBackend.withBackendDo (APConfigProvider.getConfig (),
-                                              aBackend -> aBackend.forEachReportingItem (aYearMonth, aItem -> {
-                                                aAccumulator.accept (aItem);
-                                                aItemCount.inc ();
-                                              }))
-                              .isSuccess ())
+    final IPeppolReportingItemReader aReader = _getReportingItemReader ();
+    if (aReader != null)
     {
+      aReader.forEachReportingItem (aYearMonth, aItem -> {
+        aAccumulator.accept (aItem);
+        aItemCount.inc ();
+      });
       aItemCountSink.accept (aItemCount.intValue ());
       // Create report with the accumulated transactions
       return TransactionStatisticsReport.builder ()
@@ -165,13 +188,13 @@ public final class APPeppolReportHelper
     // in memory
     final EUSRReportingItemAccumulator aAccumulator = new EUSRReportingItemAccumulator ();
     final MutableInt aItemCount = new MutableInt (0);
-    if (PeppolReportingBackend.withBackendDo (APConfigProvider.getConfig (),
-                                              aBackend -> aBackend.forEachReportingItem (aYearMonth, aItem -> {
-                                                aAccumulator.accept (aItem);
-                                                aItemCount.inc ();
-                                              }))
-                              .isSuccess ())
+    final IPeppolReportingItemReader aReader = _getReportingItemReader ();
+    if (aReader != null)
     {
+      aReader.forEachReportingItem (aYearMonth, aItem -> {
+        aAccumulator.accept (aItem);
+        aItemCount.inc ();
+      });
       aItemCountSink.accept (aItemCount.intValue ());
       // Create report with the accumulated transactions
       return EndUserStatisticsReport.builder ()

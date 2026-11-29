@@ -35,8 +35,6 @@ import com.helger.base.string.StringHelper;
 import com.helger.base.url.URLHelper;
 import com.helger.httpclient.HttpDebugger;
 import com.helger.mime.CMimeType;
-import com.helger.peppol.reporting.api.backend.IPeppolReportingBackendSPI;
-import com.helger.peppol.reporting.api.backend.PeppolReportingBackend;
 import com.helger.peppol.servicedomain.EPeppolNetwork;
 import com.helger.phase4.config.AS4Configuration;
 import com.helger.phase4.crypto.AS4CryptoFactoryConfiguration;
@@ -66,6 +64,7 @@ import com.helger.phoss.ap.core.job.ArchivalScheduler;
 import com.helger.phoss.ap.core.job.CleanupScheduler;
 import com.helger.phoss.ap.core.job.RetryScheduler;
 import com.helger.phoss.ap.core.phase4.APAS4ManagerFactory;
+import com.helger.phoss.ap.core.reporting.APPeppolReportingBackendManager;
 import com.helger.phoss.ap.core.startup.APStartupCheckManager;
 import com.helger.phoss.ap.core.startup.APStartupCheckRunner;
 import com.helger.phoss.ap.core.startup.StartupCheckPeppolAPCertificate;
@@ -300,8 +299,7 @@ public class APServletInit
     }
 
     // Initialize the Reporting Backend only once
-    if (PeppolReportingBackend.getBackendService ().initBackend (APConfigProvider.getConfig ()).isFailure ())
-      throw new InitializationException ("Failed to init Peppol Reporting Backend Service");
+    APPeppolReportingBackendManager.init (APConfigProvider.getConfig ());
   }
 
   /**
@@ -378,10 +376,8 @@ public class APServletInit
 
     if (WebScopeManager.isGlobalScopePresent ())
     {
-      // Shutdown the Peppol Reporting Backend service, if it was initialized
-      final IPeppolReportingBackendSPI aPRBS = PeppolReportingBackend.getBackendService ();
-      if (aPRBS != null && aPRBS.isInitialized ())
-        aPRBS.shutdownBackend ();
+      // Close the Peppol Reporting Backend, if it was initialized
+      APPeppolReportingBackendManager.shutdown ();
 
       AS4ServerInitializer.shutdownAS4Server ();
       WebFileIO.resetPaths ();

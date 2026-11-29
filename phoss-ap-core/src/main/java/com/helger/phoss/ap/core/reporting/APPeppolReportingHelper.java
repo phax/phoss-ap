@@ -32,7 +32,7 @@ import com.helger.base.string.StringHelper;
 import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.peppol.reporting.api.PeppolReportingItem;
-import com.helger.peppol.reporting.api.backend.PeppolReportingBackend;
+import com.helger.peppol.reporting.api.backend.IPeppolReportingBackend;
 import com.helger.peppolid.IDocumentTypeIdentifier;
 import com.helger.peppolid.IParticipantIdentifier;
 import com.helger.peppolid.IProcessIdentifier;
@@ -41,7 +41,6 @@ import com.helger.peppolid.peppol.enduser.PeppolEndUserHelper;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
 import com.helger.phoss.ap.api.codelist.EReportingStatus;
-import com.helger.phoss.ap.api.config.APConfigProvider;
 import com.helger.phoss.ap.api.config.APConfigurationProperties;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.phoss.ap.core.APCoreConfig;
@@ -56,8 +55,7 @@ import com.helger.phoss.ap.db.APJdbcMetaManager;
 public final class APPeppolReportingHelper
 {
   private static final Logger LOGGER = LoggerFactory.getLogger (APPeppolReportingHelper.class);
-  // withBackendDo signals a missing or uninitialisable backend only via its return value
-  private static final String ERR_NO_BACKEND = "No Peppol Reporting backend is available or it could not be initialised";
+  private static final String ERR_NO_BACKEND = "No Peppol Reporting backend is available - it was not initialised";
   // Remember the invalid configured participant IDs for which a warning was already logged, so it
   // is emitted only once per value
   private static final Set <String> WARNED_INVALID_PARTICIPANT_IDS = ConcurrentHashMap.newKeySet ();
@@ -204,10 +202,12 @@ public final class APPeppolReportingHelper
         return aTxMgr.updateReportingStatus (sTransactionID, EReportingStatus.EXCLUDED);
       }
 
-      if (PeppolReportingBackend.withBackendDo (APConfigProvider.getConfig (),
-                                                aBackend -> aBackend.storeReportingItem (aReportingItem))
-                                .isFailure ())
+      final IPeppolReportingBackend aBackend = APPeppolReportingBackendManager.getBackend ();
+      if (aBackend == null)
         throw new IllegalStateException (ERR_NO_BACKEND);
+
+      // The transaction ID is stable, so that storing the same item again can be detected
+      aBackend.storeReportingItem (sTransactionID, aReportingItem);
 
       // Remember that we did it
       return aTxMgr.updateReportingStatus (sTransactionID, EReportingStatus.REPORTED);
@@ -317,10 +317,12 @@ public final class APPeppolReportingHelper
                                                                     .endUserID (getEffectiveEndUserID (aReceiverID))
                                                                     .build ();
 
-      if (PeppolReportingBackend.withBackendDo (APConfigProvider.getConfig (),
-                                                aBackend -> aBackend.storeReportingItem (aReportingItem))
-                                .isFailure ())
+      final IPeppolReportingBackend aBackend = APPeppolReportingBackendManager.getBackend ();
+      if (aBackend == null)
         throw new IllegalStateException (ERR_NO_BACKEND);
+
+      // The transaction ID is stable, so that storing the same item again can be detected
+      aBackend.storeReportingItem (sTransactionID, aReportingItem);
 
       // Remember that we did it
       return aTxMgr.updateReportingStatus (sTransactionID, EReportingStatus.REPORTED);

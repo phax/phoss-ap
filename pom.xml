@@ -52,7 +52,7 @@
     <java.version>21</java.version>
 
     <!-- External dependency versions -->
-    <awssdk.version>2.59.10</awssdk.version>
+    <awssdk.version>2.59.11</awssdk.version>
     <commons-compression.version>1.28.0</commons-compression.version>
     <commons-lang.version>3.22.0</commons-lang.version>
     <failsafe.version>3.3.2</failsafe.version>
@@ -83,7 +83,7 @@
     <phive.version>12.4.0</phive.version>
     <phase4.version>4.9.3</phase4.version>
     <ddd.version>0.9.4</ddd.version>
-    <phorm-client.version>1.0.0</phorm-client.version>
+    <phorm-client.version>1.1.0</phorm-client.version>
     <peppol-reporting.version>5.0.0</peppol-reporting.version>
     <peppol-ap-support.version>2.5.0</peppol-ap-support.version>
   </properties>

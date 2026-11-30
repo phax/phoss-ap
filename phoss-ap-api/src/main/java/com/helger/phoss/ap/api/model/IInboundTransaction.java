@@ -68,7 +68,8 @@ public interface IInboundTransaction extends IHasID <String>
   String getC3SeatID ();
 
   /**
-   * @return The Subject CN of the signing certificate. Never <code>null</code>.
+   * @return The subject name of the signing certificate of C2 as RFC 2253 distinguished name - not
+   *         only its CN, despite the name of this method. Never <code>null</code>.
    */
   @NonNull
   @Nonempty

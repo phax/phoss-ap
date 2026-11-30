@@ -48,7 +48,8 @@ public interface IInboundTransactionManager
    * @param sC3SeatID
    *        Peppol Seat ID of the receiving AP (C3). Never <code>null</code>.
    * @param sSigningCertCN
-   *        Subject CN of the signing certificate. Never <code>null</code>.
+   *        Subject name of the signing certificate of C2 as RFC 2253 distinguished name. Never
+   *        <code>null</code>.
    * @param sSenderID
    *        Peppol Participant ID of the sender. Never <code>null</code>.
    * @param sReceiverID

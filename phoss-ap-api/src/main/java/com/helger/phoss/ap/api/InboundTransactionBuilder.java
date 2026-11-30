@@ -106,7 +106,8 @@ public class InboundTransactionBuilder
 
   /**
    * @param s
-   *        Subject CN of the signing certificate. Mandatory for {@link #create()}.
+   *        Subject name of the signing certificate of C2 as RFC 2253 distinguished name.
+   *        Mandatory for {@link #create()}.
    * @return this for chaining
    */
   @NonNull

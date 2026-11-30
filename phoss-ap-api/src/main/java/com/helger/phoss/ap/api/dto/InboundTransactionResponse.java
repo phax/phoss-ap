@@ -18,6 +18,7 @@ package com.helger.phoss.ap.api.dto;
 
 import org.jspecify.annotations.NonNull;
 
+import com.helger.base.string.StringHelper;
 import com.helger.json.IJsonObject;
 import com.helger.json.JsonObject;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
@@ -61,6 +62,13 @@ public class InboundTransactionResponse
 
   @Schema (description = "Peppol Seat ID of the receiving AP (C3). Since v0.10.2.")
   private String c3SeatID;
+
+  @Schema (description = "Subject name of the signing certificate of the sending AP (C2) as RFC 2253 distinguished name, " +
+                         "e.g. to identify the sending service provider by the organisation (O) and country (C). " +
+                         "The certificate was issued by the Peppol AP CA. Since v0.15.0.",
+           example = "CN=POP000001,OU=PEPPOL TEST AP,O=ACME Ltd,C=AT",
+           nullable = true)
+  private String c2SubjectName;
 
   @Schema (description = "Current transaction status",
            allowableValues = { "received",
@@ -148,6 +156,8 @@ public class InboundTransactionResponse
     ret.sbdhInstanceID = aTx.getSbdhInstanceID ();
     ret.c2SeatID = aTx.getC2SeatID ();
     ret.c3SeatID = aTx.getC3SeatID ();
+    // An empty value means that no signing certificate was available
+    ret.c2SubjectName = StringHelper.getNotEmpty (aTx.getSigningCertCN (), (String) null);
     ret.status = aTx.getStatus ().getID ();
     ret.attemptCount = aTx.getAttemptCount ();
     ret.receivedDT = aTx.getReceivedDT () != null ? aTx.getReceivedDT ().toString () : null;
@@ -305,6 +315,26 @@ public class InboundTransactionResponse
   public void setC3SeatID (final String s)
   {
     c3SeatID = s;
+  }
+
+  /**
+   * @return the subject name of the signing certificate of the sending AP (C2) as RFC 2253
+   *         distinguished name. May be <code>null</code>.
+   * @since v0.15.0
+   */
+  public String getC2SubjectName ()
+  {
+    return c2SubjectName;
+  }
+
+  /**
+   * @param s
+   *        The C2 subject name to set.
+   * @since v0.15.0
+   */
+  public void setC2SubjectName (final String s)
+  {
+    c2SubjectName = s;
   }
 
   /** @return the transaction status */
@@ -542,6 +572,8 @@ public class InboundTransactionResponse
       ret.add ("c2SeatID", c2SeatID);
     if (c3SeatID != null)
       ret.add ("c3SeatID", c3SeatID);
+    if (c2SubjectName != null)
+      ret.add ("c2SubjectName", c2SubjectName);
     if (status != null)
       ret.add ("status", status);
     ret.add ("attemptCount", attemptCount);

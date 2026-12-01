@@ -1,17 +1,2 @@
-.git/
-.github/
-.idea/
-.settings/
-.claude/
-target/
-generated/
-
-*.p12
-*.md
-
-!README.md
-.dockerignore
-.classpath
-.gitignore
-.project
-application-private.properties
+# Nothing from the build context is needed - the JAR is downloaded from the GitHub release
+*

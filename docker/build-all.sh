@@ -16,6 +16,11 @@
 # limitations under the License.
 #
 
+# Builds the Docker image(s) of phoss AP and pushes them. Run it from this directory.
+# The default images are built for linux/amd64 and linux/arm64; all images are tagged with $version and latest.
+# The "-arm64" images are only built for backwards compatibility - use the default (multi-architecture) images instead.
+# The Dockerfile downloads the released version from the GitHub release - a local build is never used.
+
 # Usage: build-all.sh [version]
 #   version  The released version to build - default: 0.14.0
 if [ $# -gt 1 ]; then
@@ -27,10 +32,11 @@ version=${1:-0.14.0}
 #echo Docker login
 #echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
 
-echo Starting buildx
-docker buildx rm phoss-ap
 set -e
+
+echo Starting buildx
+docker buildx rm phoss-ap || true
 docker buildx create --name phoss-ap --driver docker-container
 
-docker buildx build --platform=linux/amd64 --push --pull --build-arg VERSION=$version -t phelger/phoss-ap:$version -t phelger/phoss-ap:latest -f ../Dockerfile ..
-docker buildx build --platform=linux/arm64 --push --pull --build-arg VERSION=$version -t phelger/phoss-ap-arm64:$version -t phelger/phoss-ap-arm64:latest -f ../Dockerfile ..
+docker buildx build --builder phoss-ap --platform=linux/amd64,linux/arm64 --push --pull --build-arg VERSION=$version -t phelger/phoss-ap:$version -t phelger/phoss-ap:latest -f ../Dockerfile ..
+docker buildx build --builder phoss-ap --platform=linux/arm64 --push --pull --build-arg VERSION=$version -t phelger/phoss-ap-arm64:$version -t phelger/phoss-ap-arm64:latest -f ../Dockerfile ..

@@ -987,12 +987,56 @@ public final class OutboundOrchestrator
   }
 
   /**
+   * Determine if a transaction must fail permanently after a recoverable sending failure. That is
+   * the case once the maximum number of attempts is reached. An MLS response is the exception: per
+   * PNP Rule MLS-4 an MLS that could not be sent should be queued and retried, so it is retried
+   * independent of the attempt count - but only up to a maximum age, so that a permanently
+   * unreachable MLS receiver cannot keep it in the retry loop forever.
+   *
+   * @param eTransactionType
+   *        The type of the transaction. May not be <code>null</code>.
+   * @param nNewAttemptCount
+   *        The attempt count including the failed attempt.
+   * @param nMaxAttempts
+   *        The maximum number of attempts.
+   * @param aNowUTC
+   *        The current date and time in UTC. May not be <code>null</code>.
+   * @param aCreatedDT
+   *        The creation date and time of the transaction. May be <code>null</code>, in which case
+   *        an MLS response is retried without any limit.
+   * @param aMlsMaxDuration
+   *        The maximum age of an MLS response that is retried independent of the attempt count. May
+   *        not be <code>null</code>.
+   * @return <code>true</code> if the transaction must fail permanently, <code>false</code> if it
+   *         is retried.
+   * @since 0.15.0
+   */
+  @VisibleForTesting
+  static boolean isRetryExhausted (@NonNull final ETransactionType eTransactionType,
+                                   final int nNewAttemptCount,
+                                   final int nMaxAttempts,
+                                   @NonNull final OffsetDateTime aNowUTC,
+                                   @Nullable final OffsetDateTime aCreatedDT,
+                                   @NonNull final Duration aMlsMaxDuration)
+  {
+    if (nNewAttemptCount < nMaxAttempts)
+      return false;
+
+    if (eTransactionType != ETransactionType.MLS_RESPONSE)
+      return true;
+
+    // Safety cap, so that a permanently unreachable MLS receiver cannot retry an MLS forever
+    return aCreatedDT != null && Duration.between (aCreatedDT, aNowUTC).compareTo (aMlsMaxDuration) > 0;
+  }
+
+  /**
    * Process a pending outbound transaction by performing SMP lookup and sending the document via
    * AS4/Peppol. This method handles dynamic discovery (NAPTR + SMP), certificate validation,
    * circuit breaker checks, and the actual AS4 transmission. On success, the transaction status is
    * updated to {@link EOutboundStatus#SENT}. On failure, the transaction is either marked as
    * {@link EOutboundStatus#FAILED} (with retry scheduling) or
-   * {@link EOutboundStatus#PERMANENTLY_FAILED} depending on the error type and attempt count.
+   * {@link EOutboundStatus#PERMANENTLY_FAILED} depending on the error type and attempt count, and
+   * for an MLS response its age.
    *
    * @param sLogPrefix
    *        Log message prefix for traceability. May not be <code>null</code>.
@@ -1016,8 +1060,8 @@ public final class OutboundOrchestrator
    * behaviour. This variant additionally supports the MLS specific SMP lookup fallback (MLS SPOG
    * section 5.4): if the primary MLS receiver cannot be resolved via SMP, registered handlers are
    * notified and the lookup is retried against the default SPID receiver. If even the default SPID
-   * receiver is not resolvable, the transaction is queued and retried (PNP Rule MLS-4) instead of
-   * being marked as permanently failed.
+   * receiver is not resolvable, the transaction is queued and retried (PNP Rule MLS-4) up to the
+   * maximum age of an MLS (<code>mls.sending.retry-max-duration</code>).
    *
    * @param sLogPrefix
    *        Log message prefix for traceability. May not be <code>null</code>.
@@ -1092,8 +1136,8 @@ public final class OutboundOrchestrator
           sAS4MessageID = MessageHelperMethods.createRandomMessageID ();
         final OffsetDateTime aAS4Timestamp = aTimestampMgr.getCurrentDateTimeUTC ();
 
-        // Callback on recoverable error, that is retried independent of the attempt count. Only
-        // to be used where the specification mandates an unlimited retry
+        // Records the failed attempt and schedules the next retry, without checking any limit. Only
+        // called by "onFailed", which decides if the retry limit is reached
         final Consumer <String> onFailedUnlimited = sErrMsg -> {
           aOutboundAttemptMgr.create (sTxID,
                                       sAS4MessageID,
@@ -1133,9 +1177,15 @@ public final class OutboundOrchestrator
 
         // Callback on recoverable error - fails permanently once the maximum number of attempts is
         // reached, so that a permanent problem (e.g. an untrusted SMP certificate) cannot keep a
-        // transaction in the retry loop forever
+        // transaction in the retry loop forever. An MLS is retried beyond that up to a maximum age
+        // (PNP Rule MLS-4)
         final Consumer <String> onFailed = sErrMsg -> {
-          if (nNewAttemptCount >= APCoreConfig.getRetrySendingMaxAttempts ())
+          if (isRetryExhausted (aTx.getTransactionType (),
+                                nNewAttemptCount,
+                                APCoreConfig.getRetrySendingMaxAttempts (),
+                                aTimestampMgr.getCurrentDateTimeUTC (),
+                                aTx.getCreatedDT (),
+                                APCoreConfig.getMlsSendingRetryMaxDuration ()))
             onPermanentFailure.accept (sErrMsg);
           else
             onFailedUnlimited.accept (sErrMsg);
@@ -1349,16 +1399,15 @@ public final class OutboundOrchestrator
             else
               if (aLookupResult.state () == ESmpLookupState.RETRY)
               {
-                // Transient error - queue and retry the same receiver, up to the maximum number of
-                // attempts
+                // Transient error - queue and retry the same receiver, up to the retry limit
                 onFailed.accept (sErrMsg);
               }
               else
                 if (aEffectiveMlsFallback != null)
                 {
                   // MLS SPOG section 5.4: the (default SPID) MLS receiver is not reachable - queue
-                  // and retry per PNP Rule MLS-4 instead of failing permanently
-                  onFailedUnlimited.accept (sErrMsg);
+                  // and retry per PNP Rule MLS-4, up to the maximum age of an MLS
+                  onFailed.accept (sErrMsg);
                 }
                 else
                 {

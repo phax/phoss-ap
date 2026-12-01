@@ -18,6 +18,7 @@ package com.helger.phoss.ap.core.mls;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.concurrent.CompletableFuture;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -205,17 +206,19 @@ public final class MlsHandler
    *
    * @param aCreationResult
    *        The result of the MLS creation. May not be <code>null</code>.
+   * @return The completion of the sending. Never <code>null</code>.
    * @since 0.13.0
    */
-  public static void sendCreatedMlsAsync (@NonNull final MlsCreationResult aCreationResult)
+  @NonNull
+  public static CompletableFuture <Void> sendCreatedMlsAsync (@NonNull final MlsCreationResult aCreationResult)
   {
     if (!aCreationResult.hasMlsTx ())
     {
       // Nothing to send - either suppressed by the MLS strategy or the creation failed
-      return;
+      return CompletableFuture.completedFuture (null);
     }
 
-    PhotonWorkerPool.getInstance ().run ("send-mls", () -> _sendCreatedMls (aCreationResult));
+    return PhotonWorkerPool.getInstance ().run ("send-mls", () -> _sendCreatedMls (aCreationResult));
   }
 
   /**
@@ -435,10 +438,23 @@ public final class MlsHandler
     // Create an outbound transaction for the MLS response
 
     // Store MLS document to disk
-    final String sDocumentPath = aDocPayloadMgr.storeDocument (APBasicConfig.getStorageOutboundPath (),
-                                                               aCreationDT,
-                                                               sMlsSbdhInstanceID + ".mls",
-                                                               aMlsBytes);
+    final String sDocumentPath;
+    try
+    {
+      sDocumentPath = aDocPayloadMgr.storeDocument (APBasicConfig.getStorageOutboundPath (),
+                                                    aCreationDT,
+                                                    sMlsSbdhInstanceID + ".mls",
+                                                    aMlsBytes);
+    }
+    catch (final RuntimeException ex)
+    {
+      final String sMsg = "Failed to store the MLS document for inbound transaction '" + aInboundTx.getID () + "'";
+      LOGGER.error (sMsg, ex);
+
+      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+        aHandler.onUnexpectedException ("MlsHandler._createClaimedInboundResultMls", sMsg, ex);
+      return MlsCreationResult.failure (eResponseCode);
+    }
 
     // MLS can never have an MLS_TO
     final String sMlsTo = null;
@@ -479,7 +495,9 @@ public final class MlsHandler
   }
 
   /**
-   * Send an already created MLS: hand out the optional copy and perform the AS4 transmission.
+   * Send an already created MLS: claim it, hand out the optional copy and perform the AS4
+   * transmission. Nothing is sent if the in-flight grace period after its creation is over or if it
+   * is no longer pending - the retry scheduler sends it then.
    *
    * @param aCreationResult
    *        The result of the MLS creation, which must carry an outbound MLS transaction. May not be
@@ -496,6 +514,23 @@ public final class MlsHandler
     {
       LOGGER.error ("The MLS creation result contains no outbound transaction that could be sent");
       return ESuccess.FAILURE;
+    }
+
+    // The retry scheduler claims an in-flight transaction only after the grace period, so a
+    // sending that waited longer than that in the worker pool must leave the MLS to it
+    final OffsetDateTime aNow = APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ();
+    if (!aNow.isBefore (aMlsTx.getCreatedDT ().plus (APCoreConfig.getRecoveryGracePeriodInFlight ())))
+    {
+      LOGGER.info ("The MLS of outbound transaction '" +
+                   aMlsTx.getID () +
+                   "' was created before the in-flight grace period - leaving it to the retry scheduler");
+      return ESuccess.SUCCESS;
+    }
+
+    if (APJdbcMetaManager.getOutboundTransactionMgr ().claimForSending (aMlsTx.getID ()).isFailure ())
+    {
+      LOGGER.info ("The MLS of outbound transaction '" + aMlsTx.getID () + "' is no longer pending - not sending it here");
+      return ESuccess.SUCCESS;
     }
 
     // Optionally hand C4 a copy of the MLS we are about to send - AP, AB and RE alike

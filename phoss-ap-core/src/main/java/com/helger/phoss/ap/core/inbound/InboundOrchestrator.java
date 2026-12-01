@@ -476,11 +476,10 @@ public final class InboundOrchestrator
     if (!CPhossAP.isMLR (aInboundTx.getDocTypeID (), aInboundTx.getProcessID ()) &&
         !CPhossAP.isMLS (aInboundTx.getDocTypeID (), aInboundTx.getProcessID ()))
     {
-      // Send asynchronously
-      PhotonWorkerPool.getInstance ().run ("send-mls", () -> {
-        // Send negative MLS (RE) back to C2 with the verifier's detailed outcome
-        MlsHandler.triggerSendingInboundResultMls (aInboundTx, aMlsOutcome);
-      });
+      // Send negative MLS (RE) back to C2 with the verifier's detailed outcome. It is created right
+      // away and only sent asynchronously, so that the retry scheduler sends it if this instance
+      // stops before sending it
+      MlsHandler.sendCreatedMlsAsync (MlsHandler.createInboundResultMls (aInboundTx, aMlsOutcome));
     }
 
     // The outcome is handed out even if no MLS was sent - it describes the verdict and not the
@@ -1147,14 +1146,13 @@ public final class InboundOrchestrator
       if (!CPhossAP.isMLR (aInboundTx.getDocTypeID (), aInboundTx.getProcessID ()) &&
           !CPhossAP.isMLS (aInboundTx.getDocTypeID (), aInboundTx.getProcessID ()))
       {
-        // Send asynchronously
-        PhotonWorkerPool.getInstance ().run ("send-mls", () -> {
-          // Deliberately "acknowledging" (AB) and not a rejection with the status reason code "FD".
-          // The PNP reserves "FD" for a permanent inability to deliver, and we still assume that
-          // this problem is resolvable later - so phoss AP never sends "FD"
-          MlsHandler.triggerSendingInboundResultMls (aInboundTx,
-                                                     MlsOutcome.acknowledging ("Forwarding to C4 failed for now"));
-        });
+        // Deliberately "acknowledging" (AB) and not a rejection with the status reason code "FD".
+        // The PNP reserves "FD" for a permanent inability to deliver, and we still assume that
+        // this problem is resolvable later - so phoss AP never sends "FD". It is created right away
+        // and only sent asynchronously, so that the retry scheduler sends it if this instance stops
+        // before sending it
+        final MlsOutcome aOutcome = MlsOutcome.acknowledging ("Forwarding to C4 failed for now");
+        MlsHandler.sendCreatedMlsAsync (MlsHandler.createInboundResultMls (aInboundTx, aOutcome));
       }
 
     for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())

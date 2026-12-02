@@ -235,6 +235,20 @@ public interface IOutboundTransactionManager
   ESuccess claimForRetry (@NonNull String sID);
 
   /**
+   * Atomically claim a created transaction for its sending: change its status from
+   * {@link EOutboundStatus#PENDING} or {@link EOutboundStatus#RECOVERING} to
+   * {@link EOutboundStatus#SENDING}. This fails if the transaction is already being sent or is
+   * finished.
+   *
+   * @param sID
+   *        The transaction ID. Never <code>null</code>.
+   * @return {@link ESuccess#SUCCESS} if this call claimed the transaction.
+   * @since 0.15.0
+   */
+  @NonNull
+  ESuccess claimForSending (@NonNull String sID);
+
+  /**
    * Mark all transactions in {@link EOutboundStatus#PENDING} or {@link EOutboundStatus#SENDING} as
    * {@link EOutboundStatus#RECOVERING}, due for a retry at the provided date time. A transaction
    * that is still being processed leaves that status again with its next regular status update; one

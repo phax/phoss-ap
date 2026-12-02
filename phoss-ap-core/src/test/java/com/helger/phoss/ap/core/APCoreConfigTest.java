@@ -159,6 +159,42 @@ public final class APCoreConfigTest
   }
 
   @Test
+  public void testMlsSendingRetryMaxDuration ()
+  {
+    final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();
+    final String sOldValue = System.getProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION);
+
+    try
+    {
+      // Nothing configured
+      System.clearProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION);
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT,
+                    APCoreConfig.getMlsSendingRetryMaxDuration ());
+
+      // A valid duration
+      System.setProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION, "2d");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ofDays (2), APCoreConfig.getMlsSendingRetryMaxDuration ());
+
+      // An invalid duration falls back to the default
+      System.setProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION, "not a duration");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT,
+                    APCoreConfig.getMlsSendingRetryMaxDuration ());
+    }
+    finally
+    {
+      if (sOldValue == null)
+        System.clearProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION);
+      else
+        System.setProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION, sOldValue);
+
+      APConfigProvider.setConfig (aOldConfig);
+    }
+  }
+
+  @Test
   public void testCircuitBreakerTimeBasedThresholding ()
   {
     final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();

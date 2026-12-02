@@ -1025,6 +1025,18 @@ public final class APCoreConfig
   }
 
   /**
+   * @return The maximum age of an outbound MLS for which a recoverable sending failure is retried
+   *         independent of the attempt count. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static Duration getMlsSendingRetryMaxDuration ()
+  {
+    return _getDuration (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION,
+                         APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT);
+  }
+
+  /**
    * @return The configured duplicate detection mode for AS4 message IDs. Defaults to
    *         {@link EDuplicateDetectionMode#REJECT}. Never <code>null</code>.
    */

@@ -52,7 +52,7 @@
     <java.version>21</java.version>
 
     <!-- External dependency versions -->
-    <awssdk.version>2.59.14</awssdk.version>
+    <awssdk.version>2.59.16</awssdk.version>
     <commons-compression.version>1.28.0</commons-compression.version>
     <commons-lang.version>3.22.0</commons-lang.version>
     <failsafe.version>3.3.2</failsafe.version>
@@ -67,7 +67,7 @@
     <opentelemetry.version>1.68.0</opentelemetry.version>
     <opentelemetry-instrumentation.version>2.34.0</opentelemetry-instrumentation.version>
     <postgres.version>42.7.15</postgres.version>
-    <sentry.version>8.66.0</sentry.version>
+    <sentry.version>8.67.0</sentry.version>
     <spring-boot.version>4.2.0</spring-boot.version>
     <springdoc.version>3.2.1</springdoc.version>
     <!-- Aligned with the minor version pulled in transitively by springdoc -->
@@ -80,7 +80,7 @@
     <ph-web.version>11.5.2</ph-web.version>
     <ph-oton.version>10.9.0</ph-oton.version>
     <peppol-commons.version>13.4.0</peppol-commons.version>
-    <phive.version>12.4.0</phive.version>
+    <phive.version>12.5.0</phive.version>
     <phase4.version>4.9.3</phase4.version>
     <ddd.version>0.9.4</ddd.version>
     <phorm-client.version>1.1.0</phorm-client.version>

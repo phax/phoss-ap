@@ -1091,6 +1091,20 @@ public final class APCoreConfig
   }
 
   /**
+   * @return The duration after which a failed transaction (status <code>rejected</code> or
+   *         <code>permanently_failed</code>) that was not closed by an operator is archived anyway.
+   *         The duration starts when the transaction reached its failed status. Default is 30
+   *         days. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static Duration getArchivalFailedDelay ()
+  {
+    return _getDuration (APConfigurationProperties.ARCHIVAL_FAILED_DELAY,
+                         APConfigurationProperties.ARCHIVAL_FAILED_DELAY_DEFAULT);
+  }
+
+  /**
    * @return {@code true} if the cleanup scheduler that deletes archived transactions older than the
    *         configured retention is enabled. Defaults to {@code false}.
    * @since 0.9.0

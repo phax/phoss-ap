@@ -197,7 +197,8 @@ public interface IInboundTransactionManager
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eStatus
-   *        The new status. Never <code>null</code>.
+   *        The new status. Never <code>null</code>. If it is a failed final state (see
+   *        {@link EInboundStatus#isFailedFinalState()}), the completion date time is set as well.
    * @return {@link ESuccess}
    */
   @NonNull
@@ -221,14 +222,16 @@ public interface IInboundTransactionManager
    * read with to {@link EInboundStatus#FORWARDING}, if it is still in that status. Unlike
    * {@link #claimForRetry(String)} this ignores the next retry date time, but it fails if anybody
    * else changed the status in the meantime - e.g. the retry scheduler that claimed it first. An
-   * archived transaction can never be claimed.
+   * archived transaction can never be claimed. If the transaction was closed (see
+   * {@link #close(String, String)}), the closing is reverted, so that a failing replay is an open
+   * case again.
    *
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eExpectedStatus
    *        The status the transaction was read with. Never <code>null</code>.
    * @return {@link ESuccess#SUCCESS} if this call claimed the transaction.
-   * @since 0.14.0
+   * @since 0.14.0, reverting the closing since 0.15.0
    */
   @NonNull
   ESuccess claimForReplay (@NonNull String sID, @NonNull EInboundStatus eExpectedStatus);
@@ -304,7 +307,8 @@ public interface IInboundTransactionManager
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eStatus
-   *        The new status. Never <code>null</code>.
+   *        The new status. Never <code>null</code>. If it is a failed final state (see
+   *        {@link EInboundStatus#isFailedFinalState()}), the completion date time is set as well.
    * @param nAttemptCount
    *        The updated attempt count. Must be &ge; 0.
    * @param aNextRetryDT
@@ -328,7 +332,8 @@ public interface IInboundTransactionManager
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eStatus
-   *        The new status. Never <code>null</code>.
+   *        The new status. Never <code>null</code>. If it is a failed final state (see
+   *        {@link EInboundStatus#isFailedFinalState()}), the completion date time is set as well.
    * @param aNextRetryDT
    *        The next retry date/time. May be <code>null</code> if no further retry is to be done.
    * @param sErrorDetails
@@ -539,7 +544,26 @@ public interface IInboundTransactionManager
                                                              @NonNull OffsetDateTime aMaxAS4Timestamp);
 
   /**
-   * Get completed inbound transactions eligible for archival.
+   * Close a failed transaction as handled by an operator. Only a transaction in a failed final state
+   * (see {@link EInboundStatus#isFailedFinalState()}) that is not closed yet can be closed. A closed
+   * transaction is archived with the next archival run, unless it is replayed before.
+   *
+   * @param sID
+   *        The transaction ID. Never <code>null</code>.
+   * @param sNote
+   *        An optional note on how the failure was handled. May be <code>null</code>.
+   * @return {@link ESuccess#SUCCESS} if this call closed the transaction, {@link ESuccess#FAILURE}
+   *         if it does not exist, is not in a failed final state or is already closed.
+   * @since 0.15.0
+   */
+  @NonNull
+  ESuccess close (@NonNull String sID, @Nullable String sNote);
+
+  /**
+   * Get completed inbound transactions eligible for archival. These are successfully completed
+   * transactions whose Peppol Reporting is done, and failed transactions (see
+   * {@link EInboundStatus#isFailedFinalState()}) that were either closed or completed before the
+   * provided cutoff.
    *
    * @param nBatchSize
    *        Maximum number of transactions to return. Must be &gt; 0.
@@ -547,10 +571,16 @@ public interface IInboundTransactionManager
    *        <code>true</code> to exclude forwarded business documents still waiting for their MLS
    *        (see {@link #getAllForMlsApiTimeout(int, OffsetDateTime)}). Required while the MLS
    *        watchdog is active, because it doesn't look into the archive.
+   * @param aFailedCutoffDT
+   *        Failed transactions completed before this date time are archived even if they were not
+   *        closed. Never <code>null</code>.
    * @return The list of transactions. Never <code>null</code>.
+   * @since 0.15.0 - the cutoff parameter
    */
   @NonNull
-  ICommonsList <IInboundTransaction> getAllForArchival (@Nonnegative int nBatchSize, boolean bExcludeMlsPending);
+  ICommonsList <IInboundTransaction> getAllForArchival (@Nonnegative int nBatchSize,
+                                                        boolean bExcludeMlsPending,
+                                                        @NonNull OffsetDateTime aFailedCutoffDT);
 
   /**
    * Get all inbound business document transactions (excluding MLS messages) for which no MLS

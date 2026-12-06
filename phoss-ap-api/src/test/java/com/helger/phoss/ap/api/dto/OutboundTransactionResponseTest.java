@@ -434,6 +434,16 @@ public final class OutboundTransactionResponseTest
       {
         return sRequestedAS4MessageID;
       }
+
+      public OffsetDateTime getClosedDT ()
+      {
+        return null;
+      }
+
+      public String getClosedNote ()
+      {
+        return null;
+      }
     };
   }
 }

@@ -215,7 +215,8 @@ public interface IOutboundTransactionManager
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eStatus
-   *        The new status. Never <code>null</code>.
+   *        The new status. Never <code>null</code>. If it is a failed final state (see
+   *        {@link EOutboundStatus#isFailedFinalState()}), the completion date time is set as well.
    * @return {@link ESuccess}
    */
   @NonNull
@@ -255,7 +256,8 @@ public interface IOutboundTransactionManager
    * @param sID
    *        The transaction ID. Never <code>null</code>.
    * @param eStatus
-   *        The new status. Never <code>null</code>.
+   *        The new status. Never <code>null</code>. If it is a failed final state (see
+   *        {@link EOutboundStatus#isFailedFinalState()}), the completion date time is set as well.
    * @param nAttemptCount
    *        The updated attempt count.
    * @param aNextRetryDT
@@ -344,15 +346,39 @@ public interface IOutboundTransactionManager
   ICommonsList <IOutboundTransaction> getAllForRetry (@Nonnegative int nBatchSize);
 
   /**
-   * Get completed outbound transactions eligible for archival.
+   * Close a failed transaction as handled by an operator. Only a transaction in a failed final state
+   * (see {@link EOutboundStatus#isFailedFinalState()}) that is not closed yet can be closed. A
+   * closed transaction is archived with the next archival run.
+   *
+   * @param sID
+   *        The transaction ID. Never <code>null</code>.
+   * @param sNote
+   *        An optional note on how the failure was handled. May be <code>null</code>.
+   * @return {@link ESuccess#SUCCESS} if this call closed the transaction, {@link ESuccess#FAILURE}
+   *         if it does not exist, is not in a failed final state or is already closed.
+   * @since 0.15.0
+   */
+  @NonNull
+  ESuccess close (@NonNull String sID, @Nullable String sNote);
+
+  /**
+   * Get completed outbound transactions eligible for archival. These are successfully sent
+   * transactions whose Peppol Reporting is done, and failed transactions (see
+   * {@link EOutboundStatus#isFailedFinalState()}) that were either closed or completed before the
+   * provided cutoff.
    *
    * @param nBatchSize
    *        Maximum number of transactions to return.
+   * @param aFailedCutoffDT
+   *        Failed transactions completed before this date time are archived even if they were not
+   *        closed. Never <code>null</code>.
    * @return The list of transactions. Never <code>null</code>.
+   * @since 0.15.0 - the cutoff parameter
    */
   @NonNull
   @ReturnsMutableCopy
-  ICommonsList <IOutboundTransaction> getAllForArchival (@Nonnegative int nBatchSize);
+  ICommonsList <IOutboundTransaction> getAllForArchival (@Nonnegative int nBatchSize,
+                                                         @NonNull OffsetDateTime aFailedCutoffDT);
 
   /**
    * Get historical transactions with pagination.

@@ -52,7 +52,7 @@ public final class OutboundTransactionRowTest
   {
     final OffsetDateTime aNow = APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ();
 
-    // 33 columns, matching OutboundTransactionRow constructor order
+    // 35 columns, matching OutboundTransactionRow constructor order
     // 0 id
     // 1 transactionType
     // 2 senderID
@@ -86,6 +86,8 @@ public final class OutboundTransactionRowTest
     // 30 custom3 (nullable)
     // 31 mlsType (nullable)
     // 32 requestedAS4MessageID (nullable)
+    // 33 closedDT (nullable)
+    // 34 closedNote (nullable)
     return DBResultRowHelper.createRow ("tx-001",
                                         ETransactionType.BUSINESS_DOCUMENT.getID (),
                                         "iso6523-actorid-upis::sender",
@@ -121,6 +123,9 @@ public final class OutboundTransactionRowTest
                                         null,
                                         null,
                                         // 31 mlsType, 32 requestedAS4MessageID
+                                        null,
+                                        null,
+                                        // 33 closedDT, 34 closedNote
                                         null,
                                         null);
   }
@@ -170,6 +175,8 @@ public final class OutboundTransactionRowTest
     assertNull (aTx.getMlsInboundTransactionID ());
     assertNull (aTx.getMlsType ());
     assertNull (aTx.getRequestedAS4MessageID ());
+    assertNull (aTx.getClosedDT ());
+    assertNull (aTx.getClosedNote ());
   }
 
   @Test
@@ -211,7 +218,9 @@ public final class OutboundTransactionRowTest
                                                           "custom-2",
                                                           "custom-3",
                                                           EPeppolMLSType.ALWAYS_SEND.getID (),
-                                                          "id@backend.example.org");
+                                                          "id@backend.example.org",
+                                                          aNow.plusMinutes (20),
+                                                          "closed-note");
     final OutboundTransactionRow aTx = new OutboundTransactionRow (aRow);
 
     assertEquals ("tx-full", aTx.getID ());
@@ -237,5 +246,7 @@ public final class OutboundTransactionRowTest
     assertEquals ("custom-3", aTx.getCustom3 ());
     assertEquals (EPeppolMLSType.ALWAYS_SEND, aTx.getMlsType ());
     assertEquals ("id@backend.example.org", aTx.getRequestedAS4MessageID ());
+    assertNotNull (aTx.getClosedDT ());
+    assertEquals ("closed-note", aTx.getClosedNote ());
   }
 }

@@ -89,12 +89,13 @@ public class ArchivalManagerJdbc extends AbstractAPJdbcManager implements IArchi
 
   /** {@inheritDoc} */
   @NonNull
-  public ESuccess archiveOutboundTransaction (@Nonempty final String sID)
+  public ESuccess archiveOutboundTransaction (@Nonempty final String sID, @NonNull final OffsetDateTime aFailedCutoffDT)
   {
     ValueEnforcer.notEmpty (sID, "ID");
+    ValueEnforcer.notNull (aFailedCutoffDT, "FailedCutoffDT");
 
     final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (sID);
-    final String sArchivalCondition = OutboundTransactionManagerJdbc.getArchivalCondition (aParams);
+    final String sArchivalCondition = OutboundTransactionManagerJdbc.getArchivalCondition (aFailedCutoffDT, aParams);
 
     final DBExecutor aExecutor = newExecutor ();
     final MutableBoolean aArchived = new MutableBoolean (false);
@@ -143,12 +144,17 @@ public class ArchivalManagerJdbc extends AbstractAPJdbcManager implements IArchi
 
   /** {@inheritDoc} */
   @NonNull
-  public ESuccess archiveInboundTransaction (final String sID, final boolean bExcludeMlsPending)
+  public ESuccess archiveInboundTransaction (final String sID,
+                                             final boolean bExcludeMlsPending,
+                                             @NonNull final OffsetDateTime aFailedCutoffDT)
   {
     ValueEnforcer.notEmpty (sID, "ID");
+    ValueEnforcer.notNull (aFailedCutoffDT, "FailedCutoffDT");
 
     final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (sID);
-    final String sArchivalCondition = InboundTransactionManagerJdbc.getArchivalCondition (bExcludeMlsPending, aParams);
+    final String sArchivalCondition = InboundTransactionManagerJdbc.getArchivalCondition (bExcludeMlsPending,
+                                                                                          aFailedCutoffDT,
+                                                                                          aParams);
 
     final DBExecutor aExecutor = newExecutor ();
     final MutableBoolean aArchived = new MutableBoolean (false);

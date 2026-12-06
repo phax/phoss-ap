@@ -32,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.helger.base.state.ESuccess;
+import com.helger.base.string.StringHelper;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
 import com.helger.phoss.ap.api.codelist.EInboundStatus;
@@ -56,7 +57,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * REST controller for operational tasks including transaction history querying, payload retrieval,
- * and manual inbound transaction replaying.
+ * manual inbound transaction replaying and closing of failed transactions.
  *
  * @author Philip Helger
  */
@@ -279,6 +280,68 @@ public class OperationsController
   }
 
   /**
+   * Close a failed inbound transaction as handled, so that it is archived with the next archival
+   * run. A closed transaction can still be replayed until it is archived - the replay reverts the
+   * closing.
+   *
+   * @param sbdhInstanceID
+   *        The SBDH Instance ID of the transaction to close.
+   * @param note
+   *        An optional note on how the failure was handled. May be <code>null</code>.
+   * @return 200 on success, 404 if not found, 409 if the transaction is archived, not in status
+   *         <code>rejected</code> or <code>permanently_failed</code>, or already closed.
+   * @since 0.15.0
+   */
+  @PostMapping ("/inbound/{sbdhInstanceID}/close")
+  @Operation (summary = "Close a failed inbound transaction",
+              description = "Marks an inbound transaction in status 'rejected' or 'permanently_failed' as handled by an operator, e.g. because the document was delivered to the Receiver Backend in another way or the failure was accepted. A closed transaction is archived with the next archival run. A failed transaction that is not closed is archived after 'archival.failed.delay' anyway. A closed transaction can still be replayed until it is archived - the replay reverts the closing. Rejected with 409 are: archived transactions, transactions in any other status, and transactions that are already closed.")
+  @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction closed"),
+                   @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
+                   @ApiResponse (responseCode = "409",
+                                 description = "The transaction is archived, not failed or already closed",
+                                 content = @Content) })
+  public ResponseEntity <InboundTransactionResponse> closeInbound (@Parameter (description = "SBDH Instance ID",
+                                                                               required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID,
+                                                                   @Parameter (description = "Optional note on how the failure was handled") @RequestParam (name = "note",
+                                                                                                                                                            required = false) final String note)
+  {
+    final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
+    final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
+    if (aTx == null)
+    {
+      // An archived transaction is done already
+      final IInboundTransaction aArchivedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+      if (aArchivedTx == null)
+        return ResponseEntity.notFound ().build ();
+
+      LOGGER.warn ("The inbound transaction '" + sbdhInstanceID + "' is archived - not closing it");
+      return ResponseEntity.status (HttpStatus.CONFLICT).body (InboundTransactionResponse.fromDomain (aArchivedTx));
+    }
+
+    // The status check is part of the atomic update, so that a concurrent status change is respected
+    if (aTxMgr.close (aTx.getID (), StringHelper.isEmpty (note) ? null : note).isFailure ())
+    {
+      final IInboundTransaction aCurrentTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+      final IInboundTransaction aFinalTx = aCurrentTx != null ? aCurrentTx : aTx;
+      LOGGER.warn ("The inbound transaction '" +
+                   sbdhInstanceID +
+                   "' is in status '" +
+                   aFinalTx.getStatus ().getID () +
+                   "'" +
+                   (aFinalTx.getClosedDT () != null ? " and already closed" : "") +
+                   " - not closing it");
+      return ResponseEntity.status (HttpStatus.CONFLICT).body (InboundTransactionResponse.fromDomain (aFinalTx));
+    }
+
+    LOGGER.info ("Closed the failed inbound transaction '" +
+                 sbdhInstanceID +
+                 "'" +
+                 (StringHelper.isEmpty (note) ? "" : " with note '" + note + "'"));
+    final IInboundTransaction aUpdatedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+    return ResponseEntity.ok (InboundTransactionResponse.fromDomain (aUpdatedTx != null ? aUpdatedTx : aTx));
+  }
+
+  /**
    * Get historical outbound transactions with pagination.
    *
    * @param offset
@@ -348,6 +411,67 @@ public class OperationsController
       LOGGER.error ("Failed to read payload for outbound transaction " + sbdhInstanceID, ex);
       return ResponseEntity.notFound ().build ();
     }
+  }
+
+  /**
+   * Close a failed outbound transaction as handled, so that it is archived with the next archival
+   * run.
+   *
+   * @param sbdhInstanceID
+   *        The SBDH Instance ID of the transaction to close.
+   * @param note
+   *        An optional note on how the failure was handled. May be <code>null</code>.
+   * @return 200 on success, 404 if not found, 409 if the transaction is archived, not in status
+   *         <code>rejected</code> or <code>permanently_failed</code>, or already closed.
+   * @since 0.15.0
+   */
+  @PostMapping ("/outbound/{sbdhInstanceID}/close")
+  @Operation (summary = "Close a failed outbound transaction",
+              description = "Marks an outbound transaction in status 'rejected' or 'permanently_failed' as handled by an operator, e.g. because the document was sent again or the failure was accepted. A closed transaction is archived with the next archival run. A failed transaction that is not closed is archived after 'archival.failed.delay' anyway. Rejected with 409 are: archived transactions, transactions in any other status, and transactions that are already closed.")
+  @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction closed"),
+                   @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
+                   @ApiResponse (responseCode = "409",
+                                 description = "The transaction is archived, not failed or already closed",
+                                 content = @Content) })
+  public ResponseEntity <OutboundTransactionResponse> closeOutbound (@Parameter (description = "SBDH Instance ID",
+                                                                                 required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID,
+                                                                     @Parameter (description = "Optional note on how the failure was handled") @RequestParam (name = "note",
+                                                                                                                                                              required = false) final String note)
+  {
+    final IOutboundTransactionManager aTxMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IOutboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
+    if (aTx == null)
+    {
+      // An archived transaction is done already
+      final IOutboundTransaction aArchivedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+      if (aArchivedTx == null)
+        return ResponseEntity.notFound ().build ();
+
+      LOGGER.warn ("The outbound transaction '" + sbdhInstanceID + "' is archived - not closing it");
+      return ResponseEntity.status (HttpStatus.CONFLICT).body (OutboundTransactionResponse.fromDomain (aArchivedTx));
+    }
+
+    // The status check is part of the atomic update, so that a concurrent status change is respected
+    if (aTxMgr.close (aTx.getID (), StringHelper.isEmpty (note) ? null : note).isFailure ())
+    {
+      final IOutboundTransaction aCurrentTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+      final IOutboundTransaction aFinalTx = aCurrentTx != null ? aCurrentTx : aTx;
+      LOGGER.warn ("The outbound transaction '" +
+                   sbdhInstanceID +
+                   "' is in status '" +
+                   aFinalTx.getStatus ().getID () +
+                   "'" +
+                   (aFinalTx.getClosedDT () != null ? " and already closed" : "") +
+                   " - not closing it");
+      return ResponseEntity.status (HttpStatus.CONFLICT).body (OutboundTransactionResponse.fromDomain (aFinalTx));
+    }
+
+    LOGGER.info ("Closed the failed outbound transaction '" +
+                 sbdhInstanceID +
+                 "'" +
+                 (StringHelper.isEmpty (note) ? "" : " with note '" + note + "'"));
+    final IOutboundTransaction aUpdatedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
+    return ResponseEntity.ok (OutboundTransactionResponse.fromDomain (aUpdatedTx != null ? aUpdatedTx : aTx));
   }
 
   /**

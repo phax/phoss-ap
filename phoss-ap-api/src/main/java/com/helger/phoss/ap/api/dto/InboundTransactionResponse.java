@@ -87,7 +87,7 @@ public class InboundTransactionResponse
   @Schema (description = "When the message was received (ISO-8601, UTC)", example = "2026-03-27T14:30:00Z")
   private String receivedDT;
 
-  @Schema (description = "When the transaction was successfully completed; null if not yet completed",
+  @Schema (description = "When the transaction reached a final status - successfully, or since 0.15.0 also by failing; null if not yet completed",
            example = "2026-03-27T14:30:05Z",
            nullable = true)
   private String completedDT;
@@ -130,6 +130,16 @@ public class InboundTransactionResponse
            nullable = true)
   private String verificationDetails;
 
+  @Schema (description = "When an operator closed this failed transaction (status rejected or permanently_failed) as handled; " +
+                         "null if it was not closed. A closed transaction is archived with the next archival run. Since 0.15.0.",
+           example = "2026-03-28T09:15:00Z",
+           nullable = true)
+  private String closedDT;
+
+  @Schema (description = "The optional note that was provided when the transaction was closed; null if none. Since 0.15.0.",
+           nullable = true)
+  private String closedNote;
+
   /**
    * Default constructor for JSON deserialization.
    */
@@ -171,6 +181,8 @@ public class InboundTransactionResponse
     ret.mlsResponseCode = aTx.getMlsResponseCode () != null ? aTx.getMlsResponseCode ().getID () : null;
     ret.verificationResult = aTx.getVerificationResult () != null ? aTx.getVerificationResult ().getID () : null;
     ret.verificationDetails = aTx.getVerificationDetails ();
+    ret.closedDT = aTx.getClosedDT () != null ? aTx.getClosedDT ().toString () : null;
+    ret.closedNote = aTx.getClosedNote ();
     return ret;
   }
 
@@ -546,6 +558,45 @@ public class InboundTransactionResponse
   }
 
   /**
+   * @return the date-time when the failed transaction was closed as a string, or <code>null</code>
+   *         if it was not closed
+   * @since 0.15.0
+   */
+  public String getClosedDT ()
+  {
+    return closedDT;
+  }
+
+  /**
+   * @param s
+   *        The closing date-time to set.
+   * @since 0.15.0
+   */
+  public void setClosedDT (final String s)
+  {
+    closedDT = s;
+  }
+
+  /**
+   * @return the note provided when the transaction was closed, or <code>null</code> if none
+   * @since 0.15.0
+   */
+  public String getClosedNote ()
+  {
+    return closedNote;
+  }
+
+  /**
+   * @param s
+   *        The closing note to set.
+   * @since 0.15.0
+   */
+  public void setClosedNote (final String s)
+  {
+    closedNote = s;
+  }
+
+  /**
    * @return This response as a ph-json {@link IJsonObject}. Never <code>null</code>.
    * @since v0.12.0 - was previously called <code>getAsJson</code>
    */
@@ -597,6 +648,10 @@ public class InboundTransactionResponse
       ret.add ("verificationResult", verificationResult);
     if (verificationDetails != null)
       ret.add ("verificationDetails", verificationDetails);
+    if (closedDT != null)
+      ret.add ("closedDT", closedDT);
+    if (closedNote != null)
+      ret.add ("closedNote", closedNote);
     return ret;
   }
 }

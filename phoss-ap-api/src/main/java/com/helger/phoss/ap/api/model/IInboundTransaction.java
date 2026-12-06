@@ -264,4 +264,20 @@ public interface IInboundTransaction extends IHasID <String>
    */
   @Nullable
   String getMlsCorrelatedOutboundTransactionID ();
+
+  /**
+   * @return When an operator closed this failed transaction as handled, or <code>null</code> if it
+   *         was not closed. A closed transaction is archived with the next archival run.
+   * @since 0.15.0
+   */
+  @Nullable
+  OffsetDateTime getClosedDT ();
+
+  /**
+   * @return The optional note that was provided when the transaction was closed, or
+   *         <code>null</code> if none was provided or the transaction was not closed.
+   * @since 0.15.0
+   */
+  @Nullable
+  String getClosedNote ();
 }

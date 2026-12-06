@@ -72,6 +72,8 @@ public class InboundTransactionRow implements IInboundTransaction
   private final EVerificationResult m_eVerificationResult;
   private final String m_sVerificationDetails;
   private final String m_sMlsCorrelatedOutboundTransactionID;
+  private final OffsetDateTime m_aClosedDT;
+  private final String m_sClosedNote;
 
   /**
    * Construct an inbound transaction row from a JDBC result row.
@@ -114,6 +116,8 @@ public class InboundTransactionRow implements IInboundTransaction
     m_eVerificationResult = EVerificationResult.getFromIDOrNull (aRow.getAsString (30));
     m_sVerificationDetails = aRow.getAsString (31);
     m_sMlsCorrelatedOutboundTransactionID = aRow.getAsString (32);
+    m_aClosedDT = aRow.getAsOffsetDateTime (33);
+    m_sClosedNote = aRow.getAsString (34);
     ValueEnforcer.notEmpty (m_sID, "ID");
     ValueEnforcer.notEmpty (m_sIncomingID, "IncomingID");
     ValueEnforcer.notEmpty (m_sC2SeatID, "C2SeatID");
@@ -376,5 +380,19 @@ public class InboundTransactionRow implements IInboundTransaction
   public String getMlsCorrelatedOutboundTransactionID ()
   {
     return m_sMlsCorrelatedOutboundTransactionID;
+  }
+
+  /** {@inheritDoc} */
+  @Nullable
+  public OffsetDateTime getClosedDT ()
+  {
+    return m_aClosedDT;
+  }
+
+  /** {@inheritDoc} */
+  @Nullable
+  public String getClosedNote ()
+  {
+    return m_sClosedNote;
   }
 }

@@ -34,36 +34,50 @@ public interface IArchivalManager
   /**
    * Archive the provided outbound transaction. This includes the main transaction as well as all
    * attempts. The transaction is only archived, if it still fulfils the criteria of
-   * {@link IOutboundTransactionManager#getAllForArchival(int)} - it may have changed since it was
-   * selected.
+   * {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime)} - it may have
+   * changed since it was selected.
    *
    * @param sID
    *        The outbound transaction to archive. May not be <code>null</code>.
+   * @param aFailedCutoffDT
+   *        Failed transactions completed before this date time are archived even if they were not
+   *        closed. Must be the same value that was used for
+   *        {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime)}. May not be
+   *        <code>null</code>.
    * @return {@link ESuccess#SUCCESS} if this call archived the transaction,
    *         {@link ESuccess#FAILURE} if it is already archived, no longer eligible for archival or
    *         locked by a concurrent transaction.
+   * @since 0.15.0 - the cutoff parameter
    */
   @NonNull
-  ESuccess archiveOutboundTransaction (@NonNull String sID);
+  ESuccess archiveOutboundTransaction (@NonNull String sID, @NonNull OffsetDateTime aFailedCutoffDT);
 
   /**
    * Archive the provided inbound transaction. This includes the main transaction as well as all
    * attempts. The transaction is only archived, if it still fulfils the criteria of
-   * {@link IInboundTransactionManager#getAllForArchival(int, boolean)} - it may have changed since
-   * it was selected.
+   * {@link IInboundTransactionManager#getAllForArchival(int, boolean, OffsetDateTime)} - it may
+   * have changed since it was selected.
    *
    * @param sID
    *        The inbound transaction to archive. May not be <code>null</code>.
    * @param bExcludeMlsPending
    *        <code>true</code> to not archive a transaction that still waits for its MLS. Must be the
-   *        same value that was used for {@link IInboundTransactionManager#getAllForArchival(int, boolean)}.
+   *        same value that was used for
+   *        {@link IInboundTransactionManager#getAllForArchival(int, boolean, OffsetDateTime)}.
+   * @param aFailedCutoffDT
+   *        Failed transactions completed before this date time are archived even if they were not
+   *        closed. Must be the same value that was used for
+   *        {@link IInboundTransactionManager#getAllForArchival(int, boolean, OffsetDateTime)}. May
+   *        not be <code>null</code>.
    * @return {@link ESuccess#SUCCESS} if this call archived the transaction,
    *         {@link ESuccess#FAILURE} if it is already archived, no longer eligible for archival or
    *         locked by a concurrent transaction.
-   * @since 0.14.0
+   * @since 0.14.0, the cutoff parameter since 0.15.0
    */
   @NonNull
-  ESuccess archiveInboundTransaction (@NonNull String sID, boolean bExcludeMlsPending);
+  ESuccess archiveInboundTransaction (@NonNull String sID,
+                                      boolean bExcludeMlsPending,
+                                      @NonNull OffsetDateTime aFailedCutoffDT);
 
   /**
    * Run a single cleanup pass on archived outbound transactions whose {@code completed_dt} is older

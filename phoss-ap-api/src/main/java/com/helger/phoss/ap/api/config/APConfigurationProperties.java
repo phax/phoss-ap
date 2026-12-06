@@ -535,6 +535,10 @@ public final class APConfigurationProperties
   public static final long ARCHIVAL_SCHEDULER_INTERVAL_MS_DEFAULT = 3_600_000L;
   public static final String ARCHIVAL_SCHEDULER_BATCH_SIZE = "archival.scheduler.batch-size";
   public static final int ARCHIVAL_SCHEDULER_BATCH_SIZE_DEFAULT = 100;
+  /** @since 0.15.0 */
+  public static final String ARCHIVAL_FAILED_DELAY = "archival.failed.delay";
+  /** @since 0.15.0 */
+  public static final Duration ARCHIVAL_FAILED_DELAY_DEFAULT = Duration.ofDays (30);
 
   // Cleanup of archived transactions (since 0.9.0)
   public static final String CLEANUP_SCHEDULER_ENABLED = "cleanup.scheduler.enabled";

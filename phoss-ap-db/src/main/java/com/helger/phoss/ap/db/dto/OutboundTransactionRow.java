@@ -73,6 +73,8 @@ public class OutboundTransactionRow implements IOutboundTransaction
   private final String m_sCustom3;
   private final EPeppolMLSType m_eMlsType;
   private final String m_sRequestedAS4MessageID;
+  private final OffsetDateTime m_aClosedDT;
+  private final String m_sClosedNote;
 
   /**
    * Construct an outbound transaction row from a JDBC result row.
@@ -115,6 +117,8 @@ public class OutboundTransactionRow implements IOutboundTransaction
     m_sCustom3 = aRow.getAsString (30);
     m_eMlsType = EPeppolMLSType.getFromIDOrNull (aRow.getAsString (31));
     m_sRequestedAS4MessageID = aRow.getAsString (32);
+    m_aClosedDT = aRow.getAsOffsetDateTime (33);
+    m_sClosedNote = aRow.getAsString (34);
     ValueEnforcer.notEmpty (m_sID, "ID");
     ValueEnforcer.notNull (m_eTransactionType, "TransactionType");
     ValueEnforcer.notEmpty (m_sSenderID, "SenderID");
@@ -371,5 +375,19 @@ public class OutboundTransactionRow implements IOutboundTransaction
   public String getRequestedAS4MessageID ()
   {
     return m_sRequestedAS4MessageID;
+  }
+
+  /** {@inheritDoc} */
+  @Nullable
+  public OffsetDateTime getClosedDT ()
+  {
+    return m_aClosedDT;
+  }
+
+  /** {@inheritDoc} */
+  @Nullable
+  public String getClosedNote ()
+  {
+    return m_sClosedNote;
   }
 }

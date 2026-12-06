@@ -63,7 +63,8 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                      " status, attempt_count, received_dt, completed_dt," +
                                      " reporting_status, next_retry_dt, error_details," +
                                      " mls_to, mls_type, mls_response_code, mls_outbound_transaction_id," +
-                                     " verification_result, verification_details, mls_correlated_outbound_transaction_id";
+                                     " verification_result, verification_details, mls_correlated_outbound_transaction_id," +
+                                     " closed_dt, closed_note";
   private static final Logger LOGGER = LoggerFactory.getLogger (InboundTransactionManagerJdbc.class);
 
   private final String m_sTableName;
@@ -91,12 +92,21 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
 
   /**
    * Get the SQL condition that an inbound transaction must fulfil to be archived. It is shared by
-   * {@link #getAllForArchival(int, boolean)} and the archival itself, so that the archival
-   * re-checks exactly the criteria of the candidate selection.
+   * {@link #getAllForArchival(int, boolean, OffsetDateTime)} and the archival itself, so that the
+   * archival re-checks exactly the criteria of the candidate selection.
+   * <p>
+   * A forwarded or deliberately not forwarded transaction is archived once its Peppol Reporting is
+   * done. A failed transaction never creates a Peppol Reporting record, so it is archived
+   * independent of the reporting status once it was closed by an operator or once it was completed
+   * before the provided cutoff.
+   * </p>
    *
    * @param bExcludeMlsPending
    *        <code>true</code> to exclude the transactions that still wait for their MLS, as in
-   *        {@link #getAllForArchival(int, boolean)}.
+   *        {@link #getAllForArchival(int, boolean, OffsetDateTime)}.
+   * @param aFailedCutoffDT
+   *        Failed transactions completed before this date time are archived even if they were not
+   *        closed. May not be <code>null</code>.
    * @param aParams
    *        The parameters to which the values of the placeholders of the condition are appended.
    *        May not be <code>null</code>.
@@ -104,15 +114,18 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
    */
   @NonNull
   static String getArchivalCondition (final boolean bExcludeMlsPending,
+                                      @NonNull final OffsetDateTime aFailedCutoffDT,
                                       @NonNull final ConstantPreparedStatementDataProvider aParams)
   {
-    aParams.addValue (EInboundStatus.REJECTED.getID ())
-           .addValue (EInboundStatus.FORWARDED.getID ())
-           .addValue (EInboundStatus.PERMANENTLY_FAILED.getID ())
+    aParams.addValue (EInboundStatus.FORWARDED.getID ())
            .addValue (EInboundStatus.NOT_FORWARDED.getID ())
            .addValue (EReportingStatus.REPORTED.getID ())
-           .addValue (EReportingStatus.EXCLUDED.getID ());
-    String ret = "status IN (?,?,?,?) AND reporting_status IN (?,?)";
+           .addValue (EReportingStatus.EXCLUDED.getID ())
+           .addValue (EInboundStatus.REJECTED.getID ())
+           .addValue (EInboundStatus.PERMANENTLY_FAILED.getID ())
+           .addValue (DBValueHelper.toTimestamp (aFailedCutoffDT));
+    String ret = "((status IN (?,?) AND reporting_status IN (?,?))" +
+                 " OR (status IN (?,?) AND (closed_dt IS NOT NULL OR completed_dt < ?)))";
     if (bExcludeMlsPending)
     {
       // Same criteria as getAllForMlsApiTimeout
@@ -130,6 +143,18 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
              .addValue (EVerificationResult.REJECTED.getID ());
     }
     return ret;
+  }
+
+  // A failed final state is a completion as well - the delayed archival of failed transactions is
+  // based on the completion date time
+  @NonNull
+  private String _getCompletedOnFailure (@NonNull final EInboundStatus eStatus,
+                                         @NonNull final ConstantPreparedStatementDataProvider aParams)
+  {
+    if (!eStatus.isFailedFinalState ())
+      return "";
+    aParams.addValue (DBValueHelper.toTimestamp (now ()));
+    return ", completed_dt=?";
   }
 
   /** {@inheritDoc} */
@@ -163,7 +188,7 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                                                  " (" +
                                                                  COLS +
                                                                  ")" +
-                                                                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                                                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                                                  new ConstantPreparedStatementDataProvider (sID,
                                                                                                             sIncomingID,
                                                                                                             sC2SeatID,
@@ -192,6 +217,8 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                                                                                             null,
                                                                                                             sMlsTo,
                                                                                                             eMlsType.getID (),
+                                                                                                            null,
+                                                                                                            null,
                                                                                                             null,
                                                                                                             null,
                                                                                                             null,
@@ -331,12 +358,15 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
   @NonNull
   public ESuccess updateStatus (@NonNull final String sID, @NonNull final EInboundStatus eStatus)
   {
+    final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (eStatus.getID ());
+    final String sCompleted = _getCompletedOnFailure (eStatus, aParams);
+    aParams.addValue (sID);
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
                                                                       " SET status=?" +
+                                                                      sCompleted +
                                                                       " WHERE id=?",
-                                                                      new ConstantPreparedStatementDataProvider (eStatus.getID (),
-                                                                                                                 sID));
+                                                                      aParams);
     return ESuccess.valueOf (nRowsAffected == 1);
   }
 
@@ -365,9 +395,10 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
     ValueEnforcer.notNull (sID, "ID");
     ValueEnforcer.notNull (eExpectedStatus, "ExpectedStatus");
 
+    // A replayed transaction is no longer closed - if the replay fails, it is an open case again
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
-                                                                      " SET status=?" +
+                                                                      " SET status=?, closed_dt=NULL, closed_note=NULL" +
                                                                       " WHERE id=? AND status=?",
                                                                       new ConstantPreparedStatementDataProvider (EInboundStatus.FORWARDING.getID (),
                                                                                                                  sID,
@@ -453,15 +484,18 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                         @Nullable final OffsetDateTime aNextRetryDT,
                                         @Nullable final String sErrorDetails)
   {
+    final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (eStatus.getID (),
+                                                                                                     Integer.valueOf (nAttemptCount),
+                                                                                                     DBValueHelper.toTimestamp (aNextRetryDT),
+                                                                                                     sErrorDetails);
+    final String sCompleted = _getCompletedOnFailure (eStatus, aParams);
+    aParams.addValue (sID);
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
                                                                       " SET status=?, attempt_count=?, next_retry_dt=?, error_details=?" +
+                                                                      sCompleted +
                                                                       " WHERE id=?",
-                                                                      new ConstantPreparedStatementDataProvider (eStatus.getID (),
-                                                                                                                 Integer.valueOf (nAttemptCount),
-                                                                                                                 DBValueHelper.toTimestamp (aNextRetryDT),
-                                                                                                                 sErrorDetails,
-                                                                                                                 sID));
+                                                                      aParams);
     return ESuccess.valueOf (nRowsAffected == 1);
   }
 
@@ -472,14 +506,17 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                             @Nullable final OffsetDateTime aNextRetryDT,
                                             @Nullable final String sErrorDetails)
   {
+    final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (eStatus.getID (),
+                                                                                                     DBValueHelper.toTimestamp (aNextRetryDT),
+                                                                                                     sErrorDetails);
+    final String sCompleted = _getCompletedOnFailure (eStatus, aParams);
+    aParams.addValue (sID);
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
                                                                       " SET status=?, next_retry_dt=?, error_details=?" +
+                                                                      sCompleted +
                                                                       " WHERE id=?",
-                                                                      new ConstantPreparedStatementDataProvider (eStatus.getID (),
-                                                                                                                 DBValueHelper.toTimestamp (aNextRetryDT),
-                                                                                                                 sErrorDetails,
-                                                                                                                 sID));
+                                                                      aParams);
     return ESuccess.valueOf (nRowsAffected == 1);
   }
 
@@ -605,6 +642,26 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
                                                                       " WHERE id=?",
                                                                       new ConstantPreparedStatementDataProvider (eReportingStatus.getID (),
                                                                                                                  sID));
+    return ESuccess.valueOf (nRowsAffected == 1);
+  }
+
+  /** {@inheritDoc} */
+  @NonNull
+  public ESuccess close (@NonNull final String sID, @Nullable final String sNote)
+  {
+    ValueEnforcer.notNull (sID, "ID");
+
+    // The check and the update are a single atomic statement, so that a concurrent replay cannot be
+    // closed by accident
+    final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
+                                                                      m_sTableName +
+                                                                      " SET closed_dt=?, closed_note=?" +
+                                                                      " WHERE id=? AND status IN (?,?) AND closed_dt IS NULL",
+                                                                      new ConstantPreparedStatementDataProvider (DBValueHelper.toTimestamp (now ()),
+                                                                                                                 sNote,
+                                                                                                                 sID,
+                                                                                                                 EInboundStatus.REJECTED.getID (),
+                                                                                                                 EInboundStatus.PERMANENTLY_FAILED.getID ()));
     return ESuccess.valueOf (nRowsAffected == 1);
   }
 
@@ -744,12 +801,14 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
   /** {@inheritDoc} */
   @NonNull
   public ICommonsList <IInboundTransaction> getAllForArchival (@Nonnegative final int nBatchSize,
-                                                               final boolean bExcludeMlsPending)
+                                                               final boolean bExcludeMlsPending,
+                                                               @NonNull final OffsetDateTime aFailedCutoffDT)
   {
     ValueEnforcer.isGT0 (nBatchSize, "BatchSize");
+    ValueEnforcer.notNull (aFailedCutoffDT, "FailedCutoffDT");
 
     final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider ();
-    final String sCondition = getArchivalCondition (bExcludeMlsPending, aParams);
+    final String sCondition = getArchivalCondition (bExcludeMlsPending, aFailedCutoffDT, aParams);
     final ICommonsList <DBResultRow> aRows = newExecutor ().queryAll ("SELECT " +
                                                                       COLS +
                                                                       " FROM " +

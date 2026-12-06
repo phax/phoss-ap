@@ -52,7 +52,7 @@ public final class InboundTransactionRowTest
   {
     final OffsetDateTime aNow = APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ();
 
-    // 33 columns, matching InboundTransactionRow constructor order
+    // 35 columns, matching InboundTransactionRow constructor order
     // 0 id
     // 1 incomingID
     // 2 c2SeatID
@@ -86,6 +86,8 @@ public final class InboundTransactionRowTest
     // 30 verificationResult (nullable)
     // 31 verificationDetails (nullable)
     // 32 mlsCorrelatedOutboundTransactionID (nullable)
+    // 33 closedDT (nullable)
+    // 34 closedNote (nullable)
     return DBResultRowHelper.createRow ("ib-001",
                                         "incoming-001",
                                         "POP000001",
@@ -114,6 +116,8 @@ public final class InboundTransactionRowTest
                                         null,
                                         null,
                                         "ALWAYS_SEND",
+                                        null,
+                                        null,
                                         null,
                                         null,
                                         null,
@@ -166,6 +170,8 @@ public final class InboundTransactionRowTest
     assertNull (aTx.getVerificationResult ());
     assertNull (aTx.getVerificationDetails ());
     assertNull (aTx.getMlsCorrelatedOutboundTransactionID ());
+    assertNull (aTx.getClosedDT ());
+    assertNull (aTx.getClosedNote ());
   }
 
   @Test
@@ -205,7 +211,9 @@ public final class InboundTransactionRowTest
                                                           "mls-out-ver",
                                                           "rejected",
                                                           "[{\"level\":\"error\",\"type\":\"business_rule\",\"description\":\"Nope\"}]",
-                                                          "out-ver");
+                                                          "out-ver",
+                                                          aNow,
+                                                          "closed-ver");
     final InboundTransactionRow aTx = new InboundTransactionRow (aRow);
 
     // The verdict is independent of the status - a rejected document may well be "forwarded"
@@ -214,6 +222,8 @@ public final class InboundTransactionRowTest
     assertEquals ("[{\"level\":\"error\",\"type\":\"business_rule\",\"description\":\"Nope\"}]",
                   aTx.getVerificationDetails ());
     assertEquals ("out-ver", aTx.getMlsCorrelatedOutboundTransactionID ());
+    assertNotNull (aTx.getClosedDT ());
+    assertEquals ("closed-ver", aTx.getClosedNote ());
   }
 
   @Test
@@ -249,6 +259,8 @@ public final class InboundTransactionRowTest
                                                           null,
                                                           null,
                                                           "ALWAYS_SEND",
+                                                          null,
+                                                          null,
                                                           null,
                                                           null,
                                                           null,

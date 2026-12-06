@@ -531,6 +531,16 @@ public final class InboundTransactionResponseTest
       {
         return null;
       }
+
+      public OffsetDateTime getClosedDT ()
+      {
+        return null;
+      }
+
+      public String getClosedNote ()
+      {
+        return null;
+      }
     };
   }
 }

@@ -242,4 +242,16 @@ final class MockOutboundTransaction implements IOutboundTransaction
   {
     return null;
   }
+
+  @Nullable
+  public OffsetDateTime getClosedDT ()
+  {
+    return null;
+  }
+
+  @Nullable
+  public String getClosedNote ()
+  {
+    return null;
+  }
 }

@@ -52,5 +52,9 @@ public class StartupCheckArchivalScheduler extends AbstractAPStartupCheck
     final Duration aInterval = APCoreConfig.getArchivalSchedulerInterval ();
     if (aInterval.toMillis () < 1)
       addError (aErrors, "The archival scheduler interval must be >= 1 ms, but is " + aInterval);
+
+    final Duration aFailedDelay = APCoreConfig.getArchivalFailedDelay ();
+    if (aFailedDelay.isNegative ())
+      addError (aErrors, "The archival delay of failed transactions must not be negative, but is " + aFailedDelay);
   }
 }

@@ -66,4 +66,24 @@ public final class StartupCheckArchivalSchedulerTest
                                         APConfigurationProperties.ARCHIVAL_SCHEDULER_INTERVAL,
                                         "0ms")));
   }
+
+  @Test
+  public void testFailedDelay ()
+  {
+    // Archiving failed transactions with the next run is allowed
+    assertErrors (m_aCheck,
+                  0,
+                  performCheck (m_aCheck,
+                                Map.of (APConfigurationProperties.ARCHIVAL_SCHEDULER_ENABLED,
+                                        "true",
+                                        APConfigurationProperties.ARCHIVAL_FAILED_DELAY,
+                                        "0ms")));
+    assertErrors (m_aCheck,
+                  0,
+                  performCheck (m_aCheck,
+                                Map.of (APConfigurationProperties.ARCHIVAL_SCHEDULER_ENABLED,
+                                        "true",
+                                        APConfigurationProperties.ARCHIVAL_FAILED_DELAY,
+                                        "7d")));
+  }
 }

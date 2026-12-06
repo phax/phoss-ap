@@ -102,6 +102,18 @@ public enum EInboundStatus implements IHasID <String>
   }
 
   /**
+   * @return <code>true</code> if this status represents a terminal state that was reached because
+   *         the transaction failed ({@link #REJECTED} or {@link #PERMANENTLY_FAILED}). Such a
+   *         transaction is archived after it was closed by an operator or after the configured
+   *         delay.
+   * @since 0.15.0
+   */
+  public boolean isFailedFinalState ()
+  {
+    return this == REJECTED || this == PERMANENTLY_FAILED;
+  }
+
+  /**
    * Find the enum constant matching the given ID.
    *
    * @param sID

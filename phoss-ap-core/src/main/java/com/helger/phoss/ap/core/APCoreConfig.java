@@ -1026,14 +1026,27 @@ public final class APCoreConfig
 
   /**
    * @return The maximum age of an outbound MLS for which a recoverable sending failure is retried
-   *         independent of the attempt count. Never <code>null</code>.
+   *         independent of the attempt count. Never <code>null</code> and always positive.
    * @since 0.15.0
    */
   @NonNull
   public static Duration getMlsSendingRetryMaxDuration ()
   {
-    return _getDuration (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION,
-                         APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT);
+    final Duration ret = _getDuration (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION,
+                                       APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT);
+    if (ret.isPositive ())
+      return ret;
+
+    // A non-positive duration would silently disable the MLS specific retry (PNP Rule MLS-4)
+    if (WARNED_INVALID_VALUES.add (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION))
+      LOGGER.warn ("The configuration key '" +
+                   APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION +
+                   "' has the non-positive value '" +
+                   ret +
+                   "' - falling back to '" +
+                   APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT +
+                   "'");
+    return APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT;
   }
 
   /**

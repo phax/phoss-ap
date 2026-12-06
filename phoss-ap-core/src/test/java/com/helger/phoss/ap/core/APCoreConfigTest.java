@@ -182,6 +182,12 @@ public final class APCoreConfigTest
       APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
       assertEquals (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT,
                     APCoreConfig.getMlsSendingRetryMaxDuration ());
+
+      // A non-positive duration would disable the MLS specific retry
+      System.setProperty (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION, "0s");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.MLS_SENDING_RETRY_MAX_DURATION_DEFAULT,
+                    APCoreConfig.getMlsSendingRetryMaxDuration ());
     }
     finally
     {

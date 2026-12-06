@@ -1138,7 +1138,7 @@ public final class OutboundOrchestrator
 
         // Records the failed attempt and schedules the next retry, without checking any limit. Only
         // called by "onFailed", which decides if the retry limit is reached
-        final Consumer <String> onFailedUnlimited = sErrMsg -> {
+        final Consumer <String> onRetry = sErrMsg -> {
           aOutboundAttemptMgr.create (sTxID,
                                       sAS4MessageID,
                                       aAS4Timestamp,
@@ -1188,7 +1188,7 @@ public final class OutboundOrchestrator
                                 APCoreConfig.getMlsSendingRetryMaxDuration ()))
             onPermanentFailure.accept (sErrMsg);
           else
-            onFailedUnlimited.accept (sErrMsg);
+            onRetry.accept (sErrMsg);
         };
 
         // Callback on a rejection by a circuit breaker. Nothing was tried at all, so this must not

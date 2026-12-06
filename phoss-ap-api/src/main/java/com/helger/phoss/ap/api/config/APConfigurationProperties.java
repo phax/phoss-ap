@@ -494,6 +494,16 @@ public final class APConfigurationProperties
   public static final Duration MLS_SENDING_API_TIMEOUT_DEFAULT = Duration.ofMinutes (5);
   /** @since 0.13.0 */
   public static final String MLS_SENDING_API_TIMEOUT_CODE = "mls.sending.api.timeout.code";
+  /**
+   * An outbound MLS is retried independent of the maximum number of attempts (PNP Rule MLS-4),
+   * until it is older than this, measured from its creation. Then it fails permanently at its next
+   * failure, once it has had the maximum number of attempts in total.
+   *
+   * @since 0.15.0
+   */
+  public static final String MLS_SENDING_RETRY_MAX_DURATION = "mls.sending.retry-max-duration";
+  /** @since 0.15.0 */
+  public static final Duration MLS_SENDING_RETRY_MAX_DURATION_DEFAULT = Duration.ofHours (24);
 
   // Reporting
   public static final String PEPPOL_REPORTING_SCHEDULE_ENABLED = "peppol.reporting.schedule.enabled";

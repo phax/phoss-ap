@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.validation;
 
+import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,10 +24,15 @@ import org.slf4j.LoggerFactory;
 import com.helger.annotation.Nonempty;
 import com.helger.annotation.concurrent.GuardedBy;
 import com.helger.annotation.concurrent.ThreadSafe;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.concurrent.SimpleReadWriteLock;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.config.fallback.IConfigWithFallback;
 import com.helger.httpclient.HttpClientSettings;
+import com.helger.httpclient.HttpClientSettingsConfig;
 import com.helger.phorm.client.PhormClient;
+import com.helger.phoss.ap.api.config.APConfigProvider;
+import com.helger.phoss.ap.api.config.APConfigurationProperties;
 import com.helger.phoss.ap.basic.APBasicConfig;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 
@@ -37,7 +43,9 @@ import com.helger.phoss.ap.basic.APBasicMetaManager;
  * the verifier did.
  * <p>
  * The client is created lazily on the first call and rebuilt whenever the configured phorm URL or
- * token changes, so that a configuration change cannot be masked by a cached client.
+ * token or the configuration object itself changes, so that a configuration change cannot be
+ * masked by a cached client. The HTTP client settings are taken from the configuration when the
+ * client is created - see {@link #createHttpClientSettings(IConfigWithFallback)}.
  * {@link #shutdown()} closes the pool; it is reached from
  * {@link com.helger.phoss.ap.core.APCoreMetaManager#shutdown()} through
  * {@link PhormDocumentVerifier#close()}, because the verifier SPI itself has no lifecycle.
@@ -57,6 +65,8 @@ final class PhormClientHolder
   private static String s_sBaseURL;
   @GuardedBy ("RW_LOCK")
   private static String s_sToken;
+  @GuardedBy ("RW_LOCK")
+  private static IConfigWithFallback s_aConfig;
 
   private PhormClientHolder ()
   {}
@@ -66,12 +76,16 @@ final class PhormClientHolder
    *        The requested base URL. May not be <code>null</code>.
    * @param sToken
    *        The requested token. May not be <code>null</code>.
+   * @param aConfig
+   *        The configuration the HTTP client settings are taken from. May not be <code>null</code>.
    * @return <code>true</code> if a client is present and was built for exactly that configuration.
    */
   @GuardedBy ("RW_LOCK")
-  private static boolean _isUsable (@NonNull final String sBaseURL, @NonNull final String sToken)
+  private static boolean _isUsable (@NonNull final String sBaseURL,
+                                    @NonNull final String sToken,
+                                    @NonNull final IConfigWithFallback aConfig)
   {
-    return s_aClient != null && sBaseURL.equals (s_sBaseURL) && sToken.equals (s_sToken);
+    return s_aClient != null && sBaseURL.equals (s_sBaseURL) && sToken.equals (s_sToken) && aConfig == s_aConfig;
   }
 
   /**
@@ -94,15 +108,41 @@ final class PhormClientHolder
       s_aClient = null;
       s_sBaseURL = null;
       s_sToken = null;
+      s_aConfig = null;
     }
+  }
+
+  /**
+   * Create the HTTP client settings for the calls to phorm. The connect and response timeouts have
+   * phorm specific defaults, the general proxy configuration (<code>http.proxy.*</code>) is
+   * applied, and finally all ph-httpclient configuration keys with the prefix
+   * {@link APConfigurationProperties#VERIFICATION_PHORM_HTTP_CONFIG_PREFIX} are applied on top, e.g.
+   * <code>verification.phorm.http.timeout.response</code>.
+   *
+   * @param aConfig
+   *        The configuration to read from. May not be <code>null</code>.
+   * @return A new HTTP client settings object. Never <code>null</code>.
+   */
+  @NonNull
+  @VisibleForTesting
+  static HttpClientSettings createHttpClientSettings (@NonNull final IConfigWithFallback aConfig)
+  {
+    final HttpClientSettings aHCS = new HttpClientSettings ();
+    aHCS.setConnectTimeout (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT_DEFAULT));
+    // Validating a large document may take phorm a long time before the first response byte
+    aHCS.setResponseTimeout (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT));
+    APBasicConfig.applyHttpProxySettings (aHCS);
+    HttpClientSettingsConfig.assignConfigValues (aHCS,
+                                                 aConfig,
+                                                 APConfigurationProperties.VERIFICATION_PHORM_HTTP_CONFIG_PREFIX);
+    return aHCS;
   }
 
   @NonNull
   private static PhormClient _createClient (@NonNull @Nonempty final String sBaseURL,
-                                            @NonNull @Nonempty final String sToken)
+                                            @NonNull @Nonempty final String sToken,
+                                            @NonNull final HttpClientSettings aHCS)
   {
-    final HttpClientSettings aHCS = new HttpClientSettings ();
-    APBasicConfig.applyHttpProxySettings (aHCS);
     return PhormClient.builder ()
                       .baseURL (sBaseURL)
                       .token (sToken)
@@ -128,22 +168,32 @@ final class PhormClientHolder
     ValueEnforcer.notEmpty (sBaseURL, "BaseURL");
     ValueEnforcer.notEmpty (sToken, "Token");
 
+    final IConfigWithFallback aConfig = APConfigProvider.getConfig ();
+
     // The common case - the configuration is unchanged and a client is present
-    final PhormClient aExisting = RW_LOCK.readLockedGet (() -> _isUsable (sBaseURL, sToken) ? s_aClient : null);
+    final PhormClient aExisting = RW_LOCK.readLockedGet (() -> _isUsable (sBaseURL, sToken, aConfig) ? s_aClient
+                                                                                                      : null);
     if (aExisting != null)
       return aExisting;
 
     return RW_LOCK.writeLockedGet (() -> {
       // Another thread may have created a matching client in the meantime
-      if (_isUsable (sBaseURL, sToken))
+      if (_isUsable (sBaseURL, sToken, aConfig))
         return s_aClient;
 
-      // A changed URL or token invalidates the pooled connections as well
+      // A changed URL, token or configuration invalidates the pooled connections as well
       _closeClient ();
-      s_aClient = _createClient (sBaseURL, sToken);
+      final HttpClientSettings aHCS = createHttpClientSettings (aConfig);
+      s_aClient = _createClient (sBaseURL, sToken, aHCS);
       s_sBaseURL = sBaseURL;
       s_sToken = sToken;
-      LOGGER.info ("Created the shared phorm client for '" + sBaseURL + "'");
+      s_aConfig = aConfig;
+      LOGGER.info ("Created the shared phorm client for '" +
+                   sBaseURL +
+                   "' with connect timeout " +
+                   aHCS.getConnectTimeout () +
+                   " and response timeout " +
+                   aHCS.getResponseTimeout ());
       return s_aClient;
     });
   }

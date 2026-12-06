@@ -20,11 +20,21 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 
+import java.time.Duration;
+import java.util.Map;
+
+import org.apache.hc.core5.util.Timeout;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 
+import com.helger.config.fallback.ConfigWithFallback;
+import com.helger.config.fallback.IConfigWithFallback;
+import com.helger.config.source.appl.ConfigurationSourceFunction;
+import com.helger.httpclient.HttpClientSettings;
 import com.helger.phorm.client.PhormClient;
+import com.helger.phoss.ap.api.config.APConfigProvider;
+import com.helger.phoss.ap.api.config.APConfigurationProperties;
 import com.helger.scope.mock.ScopeTestRule;
 
 /**
@@ -41,6 +51,11 @@ public final class PhormClientHolderTest
 
   @Rule
   public final ScopeTestRule m_aScopeRule = new ScopeTestRule ();
+
+  private static IConfigWithFallback _config (final Map <String, String> aValues)
+  {
+    return new ConfigWithFallback (new ConfigurationSourceFunction (aValues::get));
+  }
 
   @After
   public void after ()
@@ -82,5 +97,63 @@ public final class PhormClientHolderTest
 
     // The next caller gets a working client again
     assertNotSame (aClient, PhormClientHolder.getClient (URL1, TOKEN1));
+  }
+
+  @Test
+  public void testHttpClientSettingsDefaults ()
+  {
+    final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ()));
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT_DEFAULT),
+                  aHCS.getConnectTimeout ());
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT),
+                  aHCS.getResponseTimeout ());
+  }
+
+  @Test
+  public void testHttpClientSettingsConfigured ()
+  {
+    // The ph-httpclient configuration keys with the phorm prefix
+    final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT,
+                                                                                                 "7s",
+                                                                                                 APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE,
+                                                                                                 "5m",
+                                                                                                 "verification.phorm.http.timeout.connectionrequest",
+                                                                                                 "3s",
+                                                                                                 "verification.phorm.http.retry.count",
+                                                                                                 "2")));
+    assertEquals (Timeout.of (Duration.ofSeconds (7)), aHCS.getConnectTimeout ());
+    assertEquals (Timeout.of (Duration.ofMinutes (5)), aHCS.getResponseTimeout ());
+    assertEquals (Timeout.of (Duration.ofSeconds (3)), aHCS.getConnectionRequestTimeout ());
+    assertEquals (2, aHCS.getRetryCount ());
+  }
+
+  @Test
+  public void testHttpClientSettingsUnprefixedKeysAreIgnored ()
+  {
+    // The general "http.*" keys (except the proxy) do not apply to phorm
+    final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ("http.timeout.response",
+                                                                                                 "1s")));
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT),
+                  aHCS.getResponseTimeout ());
+  }
+
+  @Test
+  public void testChangedConfigRebuildsTheClient ()
+  {
+    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1);
+
+    final IConfigWithFallback aOldConfig = APConfigProvider.setConfig (_config (Map.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE,
+                                                                                        "5m")));
+    try
+    {
+      // A changed configuration must not be masked by the cached client
+      final PhormClient aOther = PhormClientHolder.getClient (URL1, TOKEN1);
+      assertNotSame (aClient, aOther);
+      assertSame (aOther, PhormClientHolder.getClient (URL1, TOKEN1));
+    }
+    finally
+    {
+      APConfigProvider.setConfig (aOldConfig);
+    }
   }
 }

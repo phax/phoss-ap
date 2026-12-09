@@ -371,6 +371,25 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
   }
 
   /** {@inheritDoc} */
+  @NonNull
+  public ESuccess claimForSending (@NonNull final String sID)
+  {
+    ValueEnforcer.notNull (sID, "ID");
+
+    // "recovering" without a due check: the retry scheduler marks every in-flight row, also one
+    // whose sending is just waiting to run. It moves the row to "sending" when it claims it
+    final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
+                                                                      m_sTableName +
+                                                                      " SET status=?" +
+                                                                      " WHERE id=? AND status IN (?,?)",
+                                                                      new ConstantPreparedStatementDataProvider (EOutboundStatus.SENDING.getID (),
+                                                                                                                 sID,
+                                                                                                                 EOutboundStatus.PENDING.getID (),
+                                                                                                                 EOutboundStatus.RECOVERING.getID ()));
+    return ESuccess.valueOf (nRowsAffected == 1);
+  }
+
+  /** {@inheritDoc} */
   @Nonnegative
   public long markAllInFlightAsRecovering (@NonNull final OffsetDateTime aRecoveryDueDT)
   {

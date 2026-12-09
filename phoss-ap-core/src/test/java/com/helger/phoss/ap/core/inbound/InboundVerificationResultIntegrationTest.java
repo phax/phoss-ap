@@ -23,10 +23,14 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -34,7 +38,6 @@ import org.junit.After;
 import org.junit.ClassRule;
 import org.junit.Test;
 
-import com.helger.base.concurrent.ThreadHelper;
 import com.helger.base.state.EContinue;
 import com.helger.base.state.ESuccess;
 import com.helger.base.wrapper.Wrapper;
@@ -48,6 +51,7 @@ import com.helger.config.source.appl.ConfigurationSourceFunction;
 import com.helger.peppol.mls.EPeppolMLSResponseCode;
 import com.helger.peppol.reporting.api.PeppolReportingItem;
 import com.helger.peppol.sbdh.EPeppolMLSType;
+import com.helger.peppol.servicedomain.EPeppolNetwork;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
 import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
@@ -56,6 +60,7 @@ import com.helger.phoss.ap.api.codelist.EForwardingMode;
 import com.helger.phoss.ap.api.codelist.EInboundStatus;
 import com.helger.phoss.ap.api.codelist.EMlsReceptionStatus;
 import com.helger.phoss.ap.api.codelist.EMlsSendingTrigger;
+import com.helger.phoss.ap.api.codelist.EOutboundStatus;
 import com.helger.phoss.ap.api.codelist.EReportingStatus;
 import com.helger.phoss.ap.api.codelist.ESourceType;
 import com.helger.phoss.ap.api.codelist.ETransactionType;
@@ -67,15 +72,18 @@ import com.helger.phoss.ap.api.model.IInboundTransaction;
 import com.helger.phoss.ap.api.mgr.IDocumentForwarder;
 import com.helger.phoss.ap.api.model.ForwardingResult;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
+import com.helger.phoss.ap.api.model.MlsOutcome;
 import com.helger.phoss.ap.api.model.MlsOutcomeIssue;
 import com.helger.phoss.ap.api.model.VerificationIssue;
 import com.helger.phoss.ap.api.model.VerificationOutcome;
 import com.helger.phoss.ap.api.model.VerifierResult;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.phoss.ap.core.APCoreMetaManager;
+import com.helger.phoss.ap.core.mls.MlsCreationResult;
 import com.helger.phoss.ap.core.mls.MlsHandler;
 import com.helger.phoss.ap.core.reporting.APPeppolReportingHelper;
 import com.helger.phoss.ap.db.APJdbcMetaManager;
+import com.helger.photon.io.PhotonWorkerPool;
 import com.helger.scope.mock.ScopeTestRule;
 
 /**
@@ -569,26 +577,6 @@ public final class InboundVerificationResultIntegrationTest
         APCoreMetaManager.init ();
     }
     assertTrue (APCoreMetaManager.getForwarder () instanceof MockControlledForwarder);
-
-    _waitForOutboundCountToSettle ();
-  }
-
-  /**
-   * The rejection tests send their MLS on the worker pool and nobody waits for it. Wait until such
-   * leftovers of previous tests have created their outbound transaction, because the tests that
-   * count the outbound transactions would otherwise see a transaction that is not theirs.
-   */
-  private static void _waitForOutboundCountToSettle ()
-  {
-    long nLast = _getOutboundCount ();
-    for (int i = 0; i < 50; ++i)
-    {
-      ThreadHelper.sleep (100);
-      final long nNow = _getOutboundCount ();
-      if (nNow == nLast)
-        return;
-      nLast = nNow;
-    }
   }
 
   /**
@@ -816,6 +804,189 @@ public final class InboundVerificationResultIntegrationTest
     assertSame (EInboundStatus.FORWARDED, _reRead (aTx).getStatus ());
     assertSame (EPeppolMLSResponseCode.REJECTION, _reRead (aTx).getMlsResponseCode ());
     assertEquals (nOutboundCountBefore, _getOutboundCount ());
+  }
+
+  /**
+   * Run the provided action while every thread of the {@link PhotonWorkerPool} is blocked, so that
+   * no task the action hands to the pool runs before the action returns. This is the state an
+   * instance leaves behind if it stops right after the action.
+   *
+   * @param aAction
+   *        The action to run. May not be <code>null</code>.
+   */
+  private static void _runWithBlockedWorkerPool (@NonNull final Runnable aAction)
+  {
+    final CountDownLatch aRelease = new CountDownLatch (1);
+    // More than the pool has threads (two per processor by default) - and it takes its tasks in
+    // order, so every task submitted after these waits until they are released. The timeout only
+    // keeps a broken test from blocking the pool forever
+    for (int i = 0; i < 4 * Runtime.getRuntime ().availableProcessors (); ++i)
+      PhotonWorkerPool.getInstance ().runThrowing ("test-block", () -> aRelease.await (1, TimeUnit.MINUTES));
+    try
+    {
+      aAction.run ();
+    }
+    finally
+    {
+      aRelease.countDown ();
+    }
+  }
+
+  /**
+   * Assert that the MLS of the provided transaction exists as a persisted outbound transaction that
+   * was not sent yet.
+   *
+   * @param aTx
+   *        The inbound transaction. May not be <code>null</code>.
+   * @param eResponseCode
+   *        The expected MLS response code. May not be <code>null</code>.
+   * @return The MLS outbound transaction. Never <code>null</code>.
+   */
+  @NonNull
+  private static IOutboundTransaction _assertPersistedUnsentMls (@NonNull final IInboundTransaction aTx,
+                                                                 @NonNull final EPeppolMLSResponseCode eResponseCode)
+  {
+    final IInboundTransaction aUpdated = _reRead (aTx);
+    assertSame (eResponseCode, aUpdated.getMlsResponseCode ());
+    assertNotNull (aUpdated.getMlsOutboundTransactionID ());
+
+    final IOutboundTransaction aMlsTx = APJdbcMetaManager.getOutboundTransactionMgr ()
+                                                         .getByID (aUpdated.getMlsOutboundTransactionID ());
+    assertNotNull (aMlsTx);
+    assertSame (ETransactionType.MLS_RESPONSE, aMlsTx.getTransactionType ());
+    assertEquals (aTx.getID (), aMlsTx.getMlsInboundTransactionID ());
+    assertSame (EOutboundStatus.PENDING, aMlsTx.getStatus ());
+    return aMlsTx;
+  }
+
+  @Test
+  public void testRejectionMlsIsPersistedBeforeItIsSent ()
+  {
+    _enableMlsWithControlledForwarder (EMlsSendingTrigger.AUTO);
+    final IOutboundTransactionManager aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IInboundTransaction aTx = _createInboundTx ();
+
+    _runWithBlockedWorkerPool (() -> {
+      assertSame (EContinue.BREAK, InboundOrchestrator.handleVerifierResult (LOG_PREFIX, aTx, _createRejection ()));
+
+      // C2 gets its AS4 receipt right after this, so the negative MLS must already be persisted
+      final IOutboundTransaction aMlsTx = _assertPersistedUnsentMls (aTx, EPeppolMLSResponseCode.REJECTION);
+
+      // The next retry scheduler cycle of any instance sends it once the grace period is over
+      assertTrue (aOutboundMgr.markAllInFlightAsRecovering (_now ().minusMinutes (1)) >= 1);
+      assertTrue (aOutboundMgr.claimForRetry (aMlsTx.getID ()).isSuccess ());
+    });
+  }
+
+  @Test
+  public void testAcknowledgingMlsAfterPermanentForwardingFailureIsPersistedBeforeItIsSent ()
+  {
+    _enableMlsWithControlledForwarder (EMlsSendingTrigger.AUTO);
+    final IInboundTransaction aTx = _createInboundTx ();
+    MockControlledForwarder.queueResult (aTx.getID (), ForwardingResult.failureNoRetry ("test", "C4 refuses it"));
+
+    _runWithBlockedWorkerPool (() -> {
+      assertTrue (InboundOrchestrator.forwardDocument (LOG_PREFIX, _reRead (aTx)).isFailure ());
+      assertSame (EInboundStatus.PERMANENTLY_FAILED, _reRead (aTx).getStatus ());
+
+      _assertPersistedUnsentMls (aTx, EPeppolMLSResponseCode.ACKNOWLEDGING);
+    });
+  }
+
+  @Test
+  public void testFailedMlsCreationReleasesTheClaim () throws IOException
+  {
+    final IInboundTransaction aTx = _createInboundTx ();
+    final MlsOutcome aOutcome = InboundOrchestrator.getRejectionMlsOutcome (_createRejection ());
+
+    // A file instead of a directory, so that storing the MLS document throws
+    final File aNoDirectory = File.createTempFile ("phoss-ap-test", ".tmp");
+    aNoDirectory.deleteOnExit ();
+    _overrideConfig (Map.of (APConfigurationProperties.MLS_SENDING_ENABLED,
+                             "true",
+                             APConfigurationProperties.PEPPOL_OWNER_SEATID,
+                             "POP000003",
+                             APConfigurationProperties.STORAGE_OUTBOUND_PATH,
+                             aNoDirectory.getAbsolutePath ()));
+    assertTrue (MlsHandler.createInboundResultMls (aTx, aOutcome).isFailure ());
+
+    // The transaction must not look answered, as nothing was created
+    assertNull (_reRead (aTx).getMlsResponseCode ());
+    restoreConfig ();
+
+    // So a later attempt can still create the MLS
+    _overrideConfig (Map.of (APConfigurationProperties.MLS_SENDING_ENABLED,
+                             "true",
+                             APConfigurationProperties.PEPPOL_OWNER_SEATID,
+                             "POP000003"));
+    final MlsCreationResult aResult = MlsHandler.createInboundResultMls (aTx, aOutcome);
+    assertTrue (aResult.hasMlsTx ());
+    assertSame (EPeppolMLSResponseCode.REJECTION, _reRead (aTx).getMlsResponseCode ());
+    assertEquals (aResult.getMlsTxID (), _reRead (aTx).getMlsOutboundTransactionID ());
+  }
+
+  @Test
+  public void testDelayedMlsSendingDoesNotSendAgain ()
+  {
+    // The dev loopback without an endpoint address fails every real sending attempt, without
+    // network access
+    _overrideConfig (Map.of (APConfigurationProperties.MLS_SENDING_ENABLED,
+                             "true",
+                             APConfigurationProperties.PEPPOL_OWNER_SEATID,
+                             "POP000003",
+                             APConfigurationProperties.PEPPOL_STAGE,
+                             EPeppolNetwork.TEST.getID (),
+                             APConfigurationProperties.OUTBOUND_DEV_LOOPBACK_ENABLED,
+                             "true",
+                             APConfigurationProperties.PHASE4_ENDPOINT_ADDRESS,
+                             ""));
+    final IOutboundTransactionManager aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IInboundTransaction aTx = _createInboundTx ();
+    final MlsCreationResult aResult = MlsHandler.createInboundResultMls (aTx,
+                                                                         InboundOrchestrator.getRejectionMlsOutcome (_createRejection ()));
+    assertTrue (aResult.hasMlsTx ());
+
+    // The sending waited longer than the grace period, so the retry scheduler claimed the MLS
+    assertTrue (aOutboundMgr.markAllInFlightAsRecovering (_now ().minusMinutes (1)) >= 1);
+    assertTrue (aOutboundMgr.claimForRetry (aResult.getMlsTxID ()).isSuccess ());
+
+    MlsHandler.sendCreatedMlsAsync (aResult).join ();
+
+    // Only the retry scheduler sends it
+    assertTrue (APJdbcMetaManager.getOutboundSendingAttemptMgr ().getByTransactionID (aResult.getMlsTxID ()).isEmpty ());
+    assertSame (EOutboundStatus.SENDING, aOutboundMgr.getByID (aResult.getMlsTxID ()).getStatus ());
+  }
+
+  @Test
+  public void testMlsSendingAfterTheGracePeriodIsLeftToTheRetryScheduler ()
+  {
+    // A sending that starts after the in-flight grace period could run in parallel to the retry
+    // scheduler, even if the MLS is not claimed right now
+    _overrideConfig (Map.of (APConfigurationProperties.MLS_SENDING_ENABLED,
+                             "true",
+                             APConfigurationProperties.PEPPOL_OWNER_SEATID,
+                             "POP000003",
+                             APConfigurationProperties.PEPPOL_STAGE,
+                             EPeppolNetwork.TEST.getID (),
+                             APConfigurationProperties.OUTBOUND_DEV_LOOPBACK_ENABLED,
+                             "true",
+                             APConfigurationProperties.PHASE4_ENDPOINT_ADDRESS,
+                             "",
+                             APConfigurationProperties.RECOVERY_GRACE_PERIOD_IN_FLIGHT,
+                             "0s"));
+    final IOutboundTransactionManager aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IInboundTransaction aTx = _createInboundTx ();
+    final MlsCreationResult aResult = MlsHandler.createInboundResultMls (aTx,
+                                                                         InboundOrchestrator.getRejectionMlsOutcome (_createRejection ()));
+    assertTrue (aResult.hasMlsTx ());
+
+    // Marked by the retry scheduler, but not claimed
+    assertTrue (aOutboundMgr.markAllInFlightAsRecovering (_now ()) >= 1);
+
+    MlsHandler.sendCreatedMlsAsync (aResult).join ();
+
+    assertTrue (APJdbcMetaManager.getOutboundSendingAttemptMgr ().getByTransactionID (aResult.getMlsTxID ()).isEmpty ());
+    assertSame (EOutboundStatus.RECOVERING, aOutboundMgr.getByID (aResult.getMlsTxID ()).getStatus ());
   }
 
   @Test

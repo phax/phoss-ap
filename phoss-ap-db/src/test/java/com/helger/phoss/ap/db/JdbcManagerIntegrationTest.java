@@ -649,6 +649,40 @@ public final class JdbcManagerIntegrationTest
   }
 
   @Test
+  public void testOutboundClaimForSending ()
+  {
+    final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+
+    // Pending
+    final String sID = _createOutboundTx ();
+    assertTrue (aMgr.claimForSending (sID).isSuccess ());
+    assertEquals (EOutboundStatus.SENDING, aMgr.getByID (sID).getStatus ());
+    assertFalse (aMgr.claimForSending (sID).isSuccess ());
+
+    // Marked as recovering, but not yet claimed by the retry scheduler
+    final String sRecoveringID = _createOutboundTx ();
+    assertTrue (aMgr.markAllInFlightAsRecovering (_now ().plusHours (1)) >= 1);
+    assertTrue (aMgr.claimForSending (sRecoveringID).isSuccess ());
+    assertEquals (EOutboundStatus.SENDING, aMgr.getByID (sRecoveringID).getStatus ());
+
+    // Claimed by the retry scheduler first
+    final String sRetriedID = _createOutboundTx ();
+    assertTrue (aMgr.markAllInFlightAsRecovering (_now ().minusMinutes (1)) >= 1);
+    assertTrue (aMgr.claimForRetry (sRetriedID).isSuccess ());
+    assertFalse (aMgr.claimForSending (sRetriedID).isSuccess ());
+
+    // Already failed or sent
+    final String sFailedID = _createOutboundTx ();
+    assertTrue (aMgr.updateStatusAndRetry (sFailedID, EOutboundStatus.FAILED, 1, _now (), "error").isSuccess ());
+    assertFalse (aMgr.claimForSending (sFailedID).isSuccess ());
+    final String sSentID = _createOutboundTx ();
+    assertTrue (aMgr.updateStatusAndRetry (sSentID, EOutboundStatus.SENT, 1, null, null).isSuccess ());
+    assertFalse (aMgr.claimForSending (sSentID).isSuccess ());
+
+    assertFalse (aMgr.claimForSending ("does-not-exist").isSuccess ());
+  }
+
+  @Test
   public void testOutboundMarkAllInFlightAsRecovering ()
   {
     final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();

@@ -515,6 +515,19 @@ public final class APConfigurationProperties
   public static final String PEPPOL_REPORTING_SCHEDULE_MINUTE = "peppol.reporting.schedule.minute";
   public static final int PEPPOL_REPORTING_SCHEDULE_MINUTE_DEFAULT = 7;
   /**
+   * The lease of the claim that makes sure only one instance creates and sends the Peppol Reports
+   * of a period. After the lease expired, another run may take over a claim that was not finished
+   * (e.g. because the instance stopped during the run). Values below
+   * {@link #PEPPOL_REPORTING_CLAIM_LEASE_MIN} are raised to that minimum.
+   *
+   * @since 0.15.0
+   */
+  public static final String PEPPOL_REPORTING_CLAIM_LEASE = "peppol.reporting.claim.lease";
+  /** @since 0.15.0 */
+  public static final Duration PEPPOL_REPORTING_CLAIM_LEASE_DEFAULT = Duration.ofHours (1);
+  /** @since 0.15.0 */
+  public static final Duration PEPPOL_REPORTING_CLAIM_LEASE_MIN = Duration.ofMinutes (10);
+  /**
    * Comma separated list of participant identifiers that are excluded from Peppol Reporting. Each
    * entry may either be URI encoded (like <code>iso6523-actorid-upis::9915:test</code>) or use the
    * default participant identifier scheme only (like <code>9915:test</code>).

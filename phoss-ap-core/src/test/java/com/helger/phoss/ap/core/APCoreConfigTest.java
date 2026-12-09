@@ -201,6 +201,53 @@ public final class APCoreConfigTest
   }
 
   @Test
+  public void testPeppolReportingClaimLease ()
+  {
+    final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();
+    final String sOldValue = System.getProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE);
+
+    try
+    {
+      // Nothing configured
+      System.clearProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE);
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_DEFAULT,
+                    APCoreConfig.getPeppolReportingClaimLease ());
+
+      // A valid duration
+      System.setProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE, "2h");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ofHours (2), APCoreConfig.getPeppolReportingClaimLease ());
+
+      // Exactly the minimum
+      System.setProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE, "10m");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ofMinutes (10), APCoreConfig.getPeppolReportingClaimLease ());
+
+      // Below the minimum is raised to the minimum
+      System.setProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE, "1m");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_MIN,
+                    APCoreConfig.getPeppolReportingClaimLease ());
+
+      // An invalid duration falls back to the default
+      System.setProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE, "not a duration");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_DEFAULT,
+                    APCoreConfig.getPeppolReportingClaimLease ());
+    }
+    finally
+    {
+      if (sOldValue == null)
+        System.clearProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE);
+      else
+        System.setProperty (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE, sOldValue);
+
+      APConfigProvider.setConfig (aOldConfig);
+    }
+  }
+
+  @Test
   public void testCircuitBreakerTimeBasedThresholding ()
   {
     final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();

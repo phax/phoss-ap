@@ -22,11 +22,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.jspecify.annotations.NonNull;
@@ -37,6 +40,7 @@ import com.helger.base.state.EChange;
 import com.helger.base.state.EContinue;
 import com.helger.base.timing.StopWatch;
 import com.helger.base.wrapper.Wrapper;
+import com.helger.collection.commons.CommonsArrayList;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.db.api.helper.DBSystemHelper;
 import com.helger.db.jdbc.callback.ConstantPreparedStatementDataProvider;
@@ -51,6 +55,7 @@ import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
 import com.helger.phoss.ap.api.IArchivalManager;
 import com.helger.phoss.ap.api.IInboundForwardingAttemptManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
+import com.helger.phoss.ap.api.IJobClaimManager;
 import com.helger.phoss.ap.api.IOutboundSendingAttemptManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
 import com.helger.phoss.ap.api.codelist.EAttemptStatus;
@@ -65,6 +70,7 @@ import com.helger.phoss.ap.api.model.IInboundForwardingAttempt;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
 import com.helger.phoss.ap.api.model.IOutboundSendingAttempt;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
+import com.helger.phoss.ap.api.model.JobClaimResult;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.scope.mock.ScopeTestRule;
 
@@ -2594,5 +2600,119 @@ public final class JdbcManagerIntegrationTest
     assertTrue (aMgr.isEmpty ());
     // A second clear on an empty table must be UNCHANGED
     assertEquals (EChange.UNCHANGED, aMgr.clearCache ());
+  }
+
+  @Test
+  public void testJobClaimLifecycle () throws Exception
+  {
+    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
+    final String sJobKey = _uniqueID ();
+    final String sPeriodKey = "2026-11";
+    final Duration aLease = Duration.ofHours (1);
+
+    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    assertTrue (aClaim.isSuccess ());
+    assertNotNull (aClaim.getClaimToken ());
+
+    // A second instance must not get an active claim - not even when forced
+    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false)).isInProgress ());
+    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sJobKey, sPeriodKey, aLease, true)).isInProgress ());
+
+    // Another period of the same job is independent
+    assertTrue (aMgr.tryClaim (sJobKey, "2026-12", aLease, false).isSuccess ());
+
+    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    // Finishing twice does not work
+    assertFalse (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+
+    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isAlreadyDone ());
+
+    // Forced claim of a done job
+    final JobClaimResult aForcedClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, true);
+    assertTrue (aForcedClaim.isSuccess ());
+    assertFalse (aForcedClaim.getClaimToken ().equals (aClaim.getClaimToken ()));
+    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isInProgress ());
+    // The old token must not finish the new claim
+    assertFalse (aMgr.markFailed (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aForcedClaim.getClaimToken ()).isSuccess ());
+  }
+
+  @Test
+  public void testJobClaimFailedIsClaimedAgain ()
+  {
+    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
+    final String sJobKey = _uniqueID ();
+    final String sPeriodKey = "2026-11";
+    final Duration aLease = Duration.ofHours (1);
+
+    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    assertTrue (aClaim.isSuccess ());
+    assertTrue (aMgr.markFailed (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+
+    final JobClaimResult aSecondClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    assertTrue (aSecondClaim.isSuccess ());
+    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aSecondClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isAlreadyDone ());
+  }
+
+  @Test
+  public void testJobClaimExpiredLeaseIsTakenOver () throws Exception
+  {
+    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
+    final String sJobKey = _uniqueID ();
+    final String sPeriodKey = "2026-11";
+
+    // Like an instance that stopped during the run
+    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, Duration.ofMillis (1), false);
+    assertTrue (aClaim.isSuccess ());
+    Thread.sleep (50);
+
+    final JobClaimResult aTakeOver = _onOtherConnection ( () -> aMgr.tryClaim (sJobKey,
+                                                                               sPeriodKey,
+                                                                               Duration.ofHours (1),
+                                                                               false));
+    assertTrue (aTakeOver.isSuccess ());
+
+    // The first run must not finish the claim it lost
+    assertFalse (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aTakeOver.getClaimToken ()).isSuccess ());
+  }
+
+  @Test
+  public void testJobClaimOnlyOneOfConcurrentRunsWins () throws Exception
+  {
+    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
+    final String sJobKey = _uniqueID ();
+    final String sPeriodKey = "2026-11";
+    final int nRuns = 8;
+
+    // Like all instances firing the same scheduled job at the same time
+    final ExecutorService aES = Executors.newFixedThreadPool (nRuns);
+    try
+    {
+      final CountDownLatch aStart = new CountDownLatch (1);
+      final ICommonsList <Future <JobClaimResult>> aFutures = new CommonsArrayList <> ();
+      for (int i = 0; i < nRuns; ++i)
+        aFutures.add (aES.submit ( () -> {
+          aStart.await ();
+          return aMgr.tryClaim (sJobKey, sPeriodKey, Duration.ofHours (1), false);
+        }));
+      aStart.countDown ();
+
+      int nWon = 0;
+      for (final Future <JobClaimResult> aFuture : aFutures)
+      {
+        final JobClaimResult aResult = aFuture.get (30, TimeUnit.SECONDS);
+        if (aResult.isSuccess ())
+          nWon++;
+        else
+          assertTrue (aResult.toString (), aResult.isInProgress ());
+      }
+      assertEquals (1, nWon);
+    }
+    finally
+    {
+      aES.shutdownNow ();
+    }
   }
 }

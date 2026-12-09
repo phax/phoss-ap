@@ -19,6 +19,7 @@ package com.helger.phoss.ap.core.reporting;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 import org.jspecify.annotations.NonNull;
@@ -32,6 +33,7 @@ import com.helger.base.state.ESuccess;
 import com.helger.base.timing.StopWatch;
 import com.helger.base.wrapper.Wrapper;
 import com.helger.peppol.reporting.api.CPeppolReporting;
+import com.helger.peppol.reporting.api.PeppolReportingItem;
 import com.helger.peppol.reporting.api.backend.IPeppolReportingBackend;
 import com.helger.peppol.reporting.api.backend.IPeppolReportingItemReader;
 import com.helger.peppol.reporting.api.backend.PeppolReportingBackendException;
@@ -56,8 +58,10 @@ import com.helger.peppolid.factory.IIdentifierFactory;
 import com.helger.peppolid.peppol.spis.SPIDHelper;
 import com.helger.phase4.logging.Phase4LoggerFactory;
 import com.helger.phase4.peppol.Phase4PeppolSendingReport;
+import com.helger.phoss.ap.api.IJobClaimManager;
 import com.helger.phoss.ap.api.config.APConfigProvider;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
+import com.helger.phoss.ap.api.model.JobClaimResult;
 import com.helger.phoss.ap.api.model.OutboundSubmitResult;
 import com.helger.phoss.ap.api.otel.CPhossAPOtel;
 import com.helger.telemetry.Telemetry;
@@ -66,6 +70,7 @@ import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.phoss.ap.core.APCoreConfig;
 import com.helger.phoss.ap.core.APCoreMetaManager;
 import com.helger.phoss.ap.core.outbound.OutboundOrchestrator;
+import com.helger.phoss.ap.db.APJdbcMetaManager;
 
 /**
  * Helper class for Peppol Reporting report generation
@@ -74,6 +79,13 @@ import com.helger.phoss.ap.core.outbound.OutboundOrchestrator;
  */
 public final class APPeppolReportHelper
 {
+  /**
+   * The job key used to claim the creation and sending of the Peppol Reports of a period.
+   *
+   * @since 0.15.0
+   */
+  public static final String JOB_KEY_PEPPOL_REPORTING = "peppol-reporting";
+
   private static final Logger LOGGER = Phase4LoggerFactory.getLogger (APPeppolReportHelper.class);
 
   /**
@@ -126,6 +138,28 @@ public final class APPeppolReportHelper
     return null;
   }
 
+  @NonNull
+  private static TransactionStatisticsReportType _buildTSR (@NonNull final YearMonth aYearMonth,
+                                                            @NonNull final TSRReportingItemAccumulator aAccumulator)
+  {
+    return TransactionStatisticsReport.builder ()
+                                      .monthOf (aYearMonth)
+                                      .reportingServiceProviderID (APCoreConfig.getPeppolOwnerSeatID ())
+                                      .reportingItemAccumulator (aAccumulator)
+                                      .build ();
+  }
+
+  @NonNull
+  private static EndUserStatisticsReportType _buildEUSR (@NonNull final YearMonth aYearMonth,
+                                                         @NonNull final EUSRReportingItemAccumulator aAccumulator)
+  {
+    return EndUserStatisticsReport.builder ()
+                                  .monthOf (aYearMonth)
+                                  .reportingServiceProviderID (APCoreConfig.getPeppolOwnerSeatID ())
+                                  .reportingItemAccumulator (aAccumulator)
+                                  .build ();
+  }
+
   /**
    * Create a Peppol Transaction Statistics Report (TSR) for the given reporting period.
    *
@@ -157,11 +191,7 @@ public final class APPeppolReportHelper
       });
       aItemCountSink.accept (aItemCount.intValue ());
       // Create report with the accumulated transactions
-      return TransactionStatisticsReport.builder ()
-                                        .monthOf (aYearMonth)
-                                        .reportingServiceProviderID (APCoreConfig.getPeppolOwnerSeatID ())
-                                        .reportingItemAccumulator (aAccumulator)
-                                        .build ();
+      return _buildTSR (aYearMonth, aAccumulator);
     }
     return null;
   }
@@ -197,11 +227,7 @@ public final class APPeppolReportHelper
       });
       aItemCountSink.accept (aItemCount.intValue ());
       // Create report with the accumulated transactions
-      return EndUserStatisticsReport.builder ()
-                                    .monthOf (aYearMonth)
-                                    .reportingServiceProviderID (APCoreConfig.getPeppolOwnerSeatID ())
-                                    .reportingItemAccumulator (aAccumulator)
-                                    .build ();
+      return _buildEUSR (aYearMonth, aAccumulator);
     }
     return null;
   }
@@ -302,7 +328,47 @@ public final class APPeppolReportHelper
   }
 
   /**
+   * Read all reporting items of a period and pass each of them to the provided consumer. Failures
+   * are logged and reported as unexpected exception to the notification handlers.
+   *
+   * @param aYearMonth
+   *        The reporting period. May not be <code>null</code>.
+   * @param aItemConsumer
+   *        The consumer of each reporting item. May not be <code>null</code>.
+   * @return {@link ESuccess#FAILURE} if no backend is available or reading failed.
+   */
+  @NonNull
+  private static ESuccess _readAllReportingItems (@NonNull final YearMonth aYearMonth,
+                                                  @NonNull final Consumer <? super PeppolReportingItem> aItemConsumer)
+  {
+    final IPeppolReportingItemReader aReader = _getReportingItemReader ();
+    if (aReader == null)
+      return ESuccess.FAILURE;
+
+    try
+    {
+      aReader.forEachReportingItem (aYearMonth, aItemConsumer);
+      return ESuccess.SUCCESS;
+    }
+    catch (final PeppolReportingBackendException ex)
+    {
+      LOGGER.error ("Failed to read Peppol Reporting Items for " + aYearMonth, ex);
+      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+        aHandler.onUnexpectedException ("APPeppolReportHelper.createAndSendPeppolReports",
+                                        "Failed to read Peppol Reporting backend data for " + aYearMonth,
+                                        ex);
+      return ESuccess.FAILURE;
+    }
+  }
+
+  /**
    * Create, validate, store, send and store sending reports for Peppol TSR and EUSR for one period.
+   * The reporting items are read only once for both reports.
+   * <p>
+   * Note: this method does not use the job claim, so it does not prevent that another instance
+   * sends the same reports at the same time. Use {@link #runPeppolReporting(YearMonth, boolean)}
+   * for that.
+   * </p>
    *
    * @param aYearMonth
    *        The reporting period to use. May not be <code>null</code>.
@@ -315,6 +381,27 @@ public final class APPeppolReportHelper
 
     final StopWatch aSW = StopWatch.createdStarted ();
     LOGGER.info ("Trying to create and send Peppol Reports for " + aYearMonth);
+
+    // Feed all items from data storage one by one into the accumulators of both reports, so that
+    // they are read only once and without keeping them all in memory
+    final TSRReportingItemAccumulator aTSRAccumulator = new TSRReportingItemAccumulator ();
+    final EUSRReportingItemAccumulator aEUSRAccumulator = new EUSRReportingItemAccumulator ();
+    final MutableInt aItemCount = new MutableInt (0);
+    if (_readAllReportingItems (aYearMonth, aItem -> {
+      aTSRAccumulator.accept (aItem);
+      aEUSRAccumulator.accept (aItem);
+      aItemCount.inc ();
+    }).isFailure ())
+    {
+      LOGGER.error ("Failed to read the Peppol Reporting Items for " + aYearMonth + " - no reports are created");
+      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+      {
+        aHandler.onPeppolReportingTSRFailure (aYearMonth);
+        aHandler.onPeppolReportingEUSRFailure (aYearMonth);
+      }
+      return ESuccess.FAILURE;
+    }
+    LOGGER.info ("Read " + aItemCount.intValue () + " Peppol Reporting Items for " + aYearMonth);
 
     // How to do AS4 sending
     final IPeppolReportSenderCallback aPeppolSender = (aDocTypeID, aProcessID, sMessagePayload) -> {
@@ -391,14 +478,9 @@ public final class APPeppolReportHelper
              .setAttribute (CPhossAPOtel.ATTR_REPORT_YEAR_MONTH, aYearMonth.toString ());
         try
         {
-          final TransactionStatisticsReportType aTSR = createTSR (aYearMonth,
-                                                                  nCount -> aSpan.setAttribute (CPhossAPOtel.ATTR_REPORT_ITEM_COUNT,
-                                                                                                nCount));
-          if (aTSR == null)
-          {
-            LOGGER.error ("Failed to create TSR for " + aYearMonth);
-            return Boolean.FALSE;
-          }
+          aSpan.setAttribute (CPhossAPOtel.ATTR_REPORT_ITEM_COUNT, aItemCount.intValue ());
+          LOGGER.info ("Trying to create Peppol Reporting TSR for " + aYearMonth);
+          final TransactionStatisticsReportType aTSR = _buildTSR (aYearMonth, aTSRAccumulator);
           final Wrapper <String> aTSRString = new Wrapper <> ();
           if (Telemetry.withSpan (CPhossAPOtel.SPAN_REPORTING_TSR_VALIDATE_STORE,
                                   ETelemetrySpanKind.INTERNAL,
@@ -449,14 +531,9 @@ public final class APPeppolReportHelper
              .setAttribute (CPhossAPOtel.ATTR_REPORT_YEAR_MONTH, aYearMonth.toString ());
         try
         {
-          final EndUserStatisticsReportType aEUSR = createEUSR (aYearMonth,
-                                                                nCount -> aSpan.setAttribute (CPhossAPOtel.ATTR_REPORT_ITEM_COUNT,
-                                                                                              nCount));
-          if (aEUSR == null)
-          {
-            LOGGER.error ("Failed to create EUSR for " + aYearMonth);
-            return Boolean.FALSE;
-          }
+          aSpan.setAttribute (CPhossAPOtel.ATTR_REPORT_ITEM_COUNT, aItemCount.intValue ());
+          LOGGER.info ("Trying to create Peppol Reporting EUSR for " + aYearMonth);
+          final EndUserStatisticsReportType aEUSR = _buildEUSR (aYearMonth, aEUSRAccumulator);
           final Wrapper <String> aEUSRString = new Wrapper <> ();
           if (Telemetry.withSpan (CPhossAPOtel.SPAN_REPORTING_EUSR_VALIDATE_STORE,
                                   ETelemetrySpanKind.INTERNAL,
@@ -506,5 +583,62 @@ public final class APPeppolReportHelper
     LOGGER.info ("Finished processing Peppol Reports after " + aSW.getDuration ());
 
     return ESuccess.valueOf (bTSRSuccess && bEUSRSuccess);
+  }
+
+  /**
+   * Create, validate, store and send the Peppol TSR and EUSR for one period, but only if this run
+   * wins the job claim of the period. This makes sure that only one instance of a multi-instance
+   * setup sends the reports. The scheduled run and the explicit API call both use this method.
+   *
+   * @param aYearMonth
+   *        The reporting period to use. May not be <code>null</code>.
+   * @param bForce
+   *        <code>true</code> to create and send the reports again, even if they were already sent
+   *        successfully for the period. A run that is currently in progress is never overridden.
+   * @return The result of the run. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static EPeppolReportingRunResult runPeppolReporting (@NonNull final YearMonth aYearMonth, final boolean bForce)
+  {
+    ValueEnforcer.notNull (aYearMonth, "YearMonth");
+
+    final IJobClaimManager aClaimMgr = APJdbcMetaManager.getJobClaimMgr ();
+    final String sPeriodKey = aYearMonth.toString ();
+    final JobClaimResult aClaim = aClaimMgr.tryClaim (JOB_KEY_PEPPOL_REPORTING,
+                                                      sPeriodKey,
+                                                      APCoreConfig.getPeppolReportingClaimLease (),
+                                                      bForce);
+    if (aClaim.isAlreadyDone ())
+      return EPeppolReportingRunResult.ALREADY_DONE;
+    if (aClaim.isInProgress ())
+      return EPeppolReportingRunResult.IN_PROGRESS;
+    if (aClaim.isFailure ())
+    {
+      LOGGER.error ("Failed to claim the creation and sending of the Peppol Reports for " +
+                    aYearMonth +
+                    " - no reports are sent");
+      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+      {
+        aHandler.onPeppolReportingTSRFailure (aYearMonth);
+        aHandler.onPeppolReportingEUSRFailure (aYearMonth);
+      }
+      return EPeppolReportingRunResult.FAILURE;
+    }
+
+    ESuccess eSuccess = ESuccess.FAILURE;
+    try
+    {
+      eSuccess = createAndSendPeppolReports (aYearMonth);
+    }
+    finally
+    {
+      // A failed run can be claimed again, e.g. via the API
+      if (eSuccess.isSuccess ())
+        aClaimMgr.markDone (JOB_KEY_PEPPOL_REPORTING, sPeriodKey, aClaim.getClaimToken ());
+      else
+        aClaimMgr.markFailed (JOB_KEY_PEPPOL_REPORTING, sPeriodKey, aClaim.getClaimToken ());
+    }
+    return eSuccess.isSuccess () ? EPeppolReportingRunResult.SUCCESS : EPeppolReportingRunResult.FAILURE;
   }
 }

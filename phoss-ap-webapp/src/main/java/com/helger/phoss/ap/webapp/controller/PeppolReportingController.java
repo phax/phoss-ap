@@ -18,14 +18,17 @@ package com.helger.phoss.ap.webapp.controller;
 
 import java.time.YearMonth;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.helger.phoss.ap.core.reporting.APPeppolReportHelper;
+import com.helger.phoss.ap.core.reporting.EPeppolReportingRunResult;
 import com.helger.phoss.ap.webapp.config.OpenApiConfig;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -117,22 +120,32 @@ public class PeppolReportingController
 
   /**
    * This API creates a TSR and EUSR report for the provided year and month, validate them, store
-   * them and send them to the dedicated receiver.
+   * them and send them to the dedicated receiver. Like the scheduled run, it only sends the reports
+   * if it wins the job claim of the period, so that the reports are not sent twice in a
+   * multi-instance setup.
    *
    * @param nYear
    *        The year to use. Must be &ge; 2024
    * @param nMonth
    *        The month to use. Must be &ge; 1 and &le; 12
+   * @param bForce
+   *        <code>true</code> to send the reports again, even if they were already sent successfully
+   *        for the period. Since 0.15.0.
    * @return A constant string
    */
   @GetMapping (path = "/do-peppol-reporting/{year}/{month}", produces = MediaType.APPLICATION_XML_VALUE)
   @Operation (summary = "Create, validate, store and send TSR + EUSR",
               description = "Performs the full Peppol Reporting flow for the given year/month: creates both reports, " +
-                            "validates them, stores them and sends them to the dedicated receiver.")
-  @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Reports created, stored and sent successfully"),
+                            "validates them, stores them and sends them to the dedicated receiver. " +
+                            "If the reports of the period were already sent successfully, nothing is done unless 'force' is set. " +
+                            "If another run is currently sending the reports of the period, nothing is done - even if 'force' is set.")
+  @ApiResponses ({ @ApiResponse (responseCode = "200",
+                                 description = "Reports created, stored and sent successfully - or they were already sent before and 'force' was not set"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
+                   @ApiResponse (responseCode = "409",
+                                 description = "Another run is currently creating and sending the reports of the period"),
                    @ApiResponse (responseCode = "500", description = "Error creating or sending Peppol Reports") })
   public ResponseEntity <String> createValidateStoreAndSend (@Parameter (description = "Calendar year. Must be >= 2024.",
                                                                          required = true,
@@ -141,11 +154,23 @@ public class PeppolReportingController
                                                              @Parameter (description = "Calendar month (1-12).",
                                                                          required = true,
                                                                          example = "3") @PathVariable (name = "month",
-                                                                                                       required = true) final int nMonth)
+                                                                                                       required = true) final int nMonth,
+                                                             @Parameter (description = "When true, the reports are sent again even if they were already sent successfully for the period. Since 0.15.0.") @RequestParam (name = "force",
+                                                                                                                                                                                                                     defaultValue = "false") final boolean bForce)
   {
     final YearMonth aYearMonth = APPeppolReportHelper.getValidYearMonthInAPI (nYear, nMonth);
-    if (APPeppolReportHelper.createAndSendPeppolReports (aYearMonth).isSuccess ())
-      return ResponseEntity.ok ("Done - check report storage");
-    return ResponseEntity.internalServerError ().body ("Error creating or sending Peppol Reports");
+    final EPeppolReportingRunResult eResult = APPeppolReportHelper.runPeppolReporting (aYearMonth, bForce);
+    return switch (eResult)
+    {
+      case SUCCESS -> ResponseEntity.ok ("Done - check report storage");
+      case ALREADY_DONE -> ResponseEntity.ok ("The Peppol Reports for " +
+                                              aYearMonth +
+                                              " were already sent - use 'force=true' to send them again");
+      case IN_PROGRESS -> ResponseEntity.status (HttpStatus.CONFLICT)
+                                        .body ("The Peppol Reports for " +
+                                               aYearMonth +
+                                               " are currently created and sent by another run - try again later");
+      case FAILURE -> ResponseEntity.internalServerError ().body ("Error creating or sending Peppol Reports");
+    };
   }
 }

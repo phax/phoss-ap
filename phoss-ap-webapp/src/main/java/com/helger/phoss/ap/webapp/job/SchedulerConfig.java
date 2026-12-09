@@ -73,7 +73,9 @@ public class SchedulerConfig implements SchedulingConfigurer
         LOGGER.info ("Running scheduled creation and sending of Peppol Reporting messages");
         // Use the previous month
         final YearMonth aYearMonth = YearMonth.now ().minusMonths (1);
-        APPeppolReportHelper.createAndSendPeppolReports (aYearMonth);
+        // In a multi-instance setup, only the instance that wins the claim sends the reports
+        final boolean bForce = false;
+        APPeppolReportHelper.runPeppolReporting (aYearMonth, bForce);
       }, sCronKey));
     }
     else

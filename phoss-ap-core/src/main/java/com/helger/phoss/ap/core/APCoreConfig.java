@@ -1276,6 +1276,32 @@ public final class APCoreConfig
   }
 
   /**
+   * @return The lease of the claim for creating and sending the Peppol Reports of a period. Values
+   *         below {@link APConfigurationProperties#PEPPOL_REPORTING_CLAIM_LEASE_MIN} are raised to
+   *         that minimum. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static Duration getPeppolReportingClaimLease ()
+  {
+    final Duration ret = _getDuration (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE,
+                                       APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_DEFAULT);
+    if (ret.compareTo (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_MIN) >= 0)
+      return ret;
+
+    // A short lease would let another run take over a claim, while the first run is still sending
+    if (WARNED_INVALID_VALUES.add (APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE))
+      LOGGER.warn ("The configuration key '" +
+                   APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE +
+                   "' has the value '" +
+                   ret +
+                   "' which is below the minimum - using '" +
+                   APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_MIN +
+                   "' instead");
+    return APConfigurationProperties.PEPPOL_REPORTING_CLAIM_LEASE_MIN;
+  }
+
+  /**
    * @return The configured participant identifiers that are excluded from Peppol Reporting, in the
    *         notation used in the configuration file. The values are neither parsed nor validated
    *         here. May be empty but never <code>null</code>.

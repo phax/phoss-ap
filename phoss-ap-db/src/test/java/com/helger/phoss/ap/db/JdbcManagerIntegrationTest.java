@@ -140,7 +140,7 @@ public final class JdbcManagerIntegrationTest
 
   // --- OutboundTransactionManager ---
 
-  private static String _createOutboundTx ()
+  private static String _createOutboundTx (@NonNull final OffsetDateTime aCreationDT)
   {
     return APJdbcMetaManager.getOutboundTransactionMgr ()
                             .create (ETransactionType.BUSINESS_DOCUMENT,
@@ -154,7 +154,7 @@ public final class JdbcManagerIntegrationTest
                                      1024L,
                                      "abc123hash012345678901234567890123456789012345678901234567890123",
                                      "DE",
-                                     _now (),
+                                     aCreationDT,
                                      null,
                                      null,
                                      null,
@@ -166,6 +166,11 @@ public final class JdbcManagerIntegrationTest
                                      null,
                                      null,
                                      null);
+  }
+
+  private static String _createOutboundTx ()
+  {
+    return _createOutboundTx (_now ());
   }
 
   @Test
@@ -652,34 +657,41 @@ public final class JdbcManagerIntegrationTest
   public void testOutboundClaimForSending ()
   {
     final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final Duration aGracePeriod = Duration.ofMinutes (30);
 
     // Pending
     final String sID = _createOutboundTx ();
-    assertTrue (aMgr.claimForSending (sID).isSuccess ());
+    assertTrue (aMgr.claimForSending (sID, aGracePeriod).isSuccess ());
     assertEquals (EOutboundStatus.SENDING, aMgr.getByID (sID).getStatus ());
-    assertFalse (aMgr.claimForSending (sID).isSuccess ());
+    assertFalse (aMgr.claimForSending (sID, aGracePeriod).isSuccess ());
 
     // Marked as recovering, but not yet claimed by the retry scheduler
     final String sRecoveringID = _createOutboundTx ();
     assertTrue (aMgr.markAllInFlightAsRecovering (_now ().plusHours (1)) >= 1);
-    assertTrue (aMgr.claimForSending (sRecoveringID).isSuccess ());
+    assertTrue (aMgr.claimForSending (sRecoveringID, aGracePeriod).isSuccess ());
     assertEquals (EOutboundStatus.SENDING, aMgr.getByID (sRecoveringID).getStatus ());
 
     // Claimed by the retry scheduler first
     final String sRetriedID = _createOutboundTx ();
     assertTrue (aMgr.markAllInFlightAsRecovering (_now ().minusMinutes (1)) >= 1);
     assertTrue (aMgr.claimForRetry (sRetriedID).isSuccess ());
-    assertFalse (aMgr.claimForSending (sRetriedID).isSuccess ());
+    assertFalse (aMgr.claimForSending (sRetriedID, aGracePeriod).isSuccess ());
 
     // Already failed or sent
     final String sFailedID = _createOutboundTx ();
     assertTrue (aMgr.updateStatusAndRetry (sFailedID, EOutboundStatus.FAILED, 1, _now (), "error").isSuccess ());
-    assertFalse (aMgr.claimForSending (sFailedID).isSuccess ());
+    assertFalse (aMgr.claimForSending (sFailedID, aGracePeriod).isSuccess ());
     final String sSentID = _createOutboundTx ();
     assertTrue (aMgr.updateStatusAndRetry (sSentID, EOutboundStatus.SENT, 1, null, null).isSuccess ());
-    assertFalse (aMgr.claimForSending (sSentID).isSuccess ());
+    assertFalse (aMgr.claimForSending (sSentID, aGracePeriod).isSuccess ());
 
-    assertFalse (aMgr.claimForSending ("does-not-exist").isSuccess ());
+    // Created before the grace period - the retry scheduler may claim it already
+    final String sOldID = _createOutboundTx (_now ().minus (aGracePeriod).minusMinutes (1));
+    assertFalse (aMgr.claimForSending (sOldID, aGracePeriod).isSuccess ());
+    assertEquals (EOutboundStatus.PENDING, aMgr.getByID (sOldID).getStatus ());
+    assertTrue (aMgr.claimForSending (sOldID, aGracePeriod.plusMinutes (2)).isSuccess ());
+
+    assertFalse (aMgr.claimForSending ("does-not-exist", aGracePeriod).isSuccess ());
   }
 
   @Test

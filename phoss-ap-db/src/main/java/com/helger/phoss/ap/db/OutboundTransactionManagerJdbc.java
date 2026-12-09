@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.db;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 
 import org.jspecify.annotations.NonNull;
@@ -372,20 +373,24 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
 
   /** {@inheritDoc} */
   @NonNull
-  public ESuccess claimForSending (@NonNull final String sID)
+  public ESuccess claimForSending (@NonNull final String sID, @NonNull final Duration aGracePeriod)
   {
     ValueEnforcer.notNull (sID, "ID");
+    ValueEnforcer.notNull (aGracePeriod, "GracePeriod");
 
     // "recovering" without a due check: the retry scheduler marks every in-flight row, also one
-    // whose sending is just waiting to run. It moves the row to "sending" when it claims it
+    // whose sending is just waiting to run. It moves the row to "sending" when it claims it.
+    // "created_dt" is checked in the same statement, so that a row the retry scheduler may already
+    // claim is never claimed here as well
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
                                                                       " SET status=?" +
-                                                                      " WHERE id=? AND status IN (?,?)",
+                                                                      " WHERE id=? AND status IN (?,?) AND created_dt > ?",
                                                                       new ConstantPreparedStatementDataProvider (EOutboundStatus.SENDING.getID (),
                                                                                                                  sID,
                                                                                                                  EOutboundStatus.PENDING.getID (),
-                                                                                                                 EOutboundStatus.RECOVERING.getID ()));
+                                                                                                                 EOutboundStatus.RECOVERING.getID (),
+                                                                                                                 DBValueHelper.toTimestamp (now ().minus (aGracePeriod))));
     return ESuccess.valueOf (nRowsAffected == 1);
   }
 

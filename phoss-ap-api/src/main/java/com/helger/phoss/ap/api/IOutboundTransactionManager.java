@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.api;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 
 import org.jspecify.annotations.NonNull;
@@ -239,15 +240,19 @@ public interface IOutboundTransactionManager
    * Atomically claim a created transaction for its sending: change its status from
    * {@link EOutboundStatus#PENDING} or {@link EOutboundStatus#RECOVERING} to
    * {@link EOutboundStatus#SENDING}. This fails if the transaction is already being sent or is
-   * finished.
+   * finished, or if it was created at or before the provided grace period ago - from then on, the
+   * retry scheduler may claim it.
    *
    * @param sID
    *        The transaction ID. Never <code>null</code>.
+   * @param aGracePeriod
+   *        The duration after the creation of the transaction, within which it may be claimed.
+   *        Never <code>null</code>.
    * @return {@link ESuccess#SUCCESS} if this call claimed the transaction.
    * @since 0.15.0
    */
   @NonNull
-  ESuccess claimForSending (@NonNull String sID);
+  ESuccess claimForSending (@NonNull String sID, @NonNull Duration aGracePeriod);
 
   /**
    * Mark all transactions in {@link EOutboundStatus#PENDING} or {@link EOutboundStatus#SENDING} as

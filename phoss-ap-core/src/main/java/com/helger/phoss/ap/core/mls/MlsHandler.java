@@ -309,7 +309,22 @@ public final class MlsHandler
       return MlsCreationResult.alreadyDetermined (eResponseCode);
     }
 
-    final MlsCreationResult ret = _createClaimedInboundResultMls (aInboundTx, aOutcome);
+    MlsCreationResult ret;
+    try
+    {
+      ret = _createClaimedInboundResultMls (aInboundTx, aOutcome);
+    }
+    catch (final RuntimeException ex)
+    {
+      // E.g. storing the MLS document or persisting the outbound transaction failed
+      final String sMsg = "Failed to create the MLS for inbound transaction '" + aInboundTx.getID () + "'";
+      LOGGER.error (sMsg, ex);
+
+      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+        aHandler.onUnexpectedException ("MlsHandler._createInboundResultMls", sMsg, ex);
+      ret = MlsCreationResult.failure (eResponseCode);
+    }
+
     if (ret.isFailure ())
     {
       // The claim must not outlive a failed creation - the transaction would look answered while
@@ -438,23 +453,10 @@ public final class MlsHandler
     // Create an outbound transaction for the MLS response
 
     // Store MLS document to disk
-    final String sDocumentPath;
-    try
-    {
-      sDocumentPath = aDocPayloadMgr.storeDocument (APBasicConfig.getStorageOutboundPath (),
-                                                    aCreationDT,
-                                                    sMlsSbdhInstanceID + ".mls",
-                                                    aMlsBytes);
-    }
-    catch (final RuntimeException ex)
-    {
-      final String sMsg = "Failed to store the MLS document for inbound transaction '" + aInboundTx.getID () + "'";
-      LOGGER.error (sMsg, ex);
-
-      for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
-        aHandler.onUnexpectedException ("MlsHandler._createClaimedInboundResultMls", sMsg, ex);
-      return MlsCreationResult.failure (eResponseCode);
-    }
+    final String sDocumentPath = aDocPayloadMgr.storeDocument (APBasicConfig.getStorageOutboundPath (),
+                                                               aCreationDT,
+                                                               sMlsSbdhInstanceID + ".mls",
+                                                               aMlsBytes);
 
     // MLS can never have an MLS_TO
     final String sMlsTo = null;
@@ -517,19 +519,15 @@ public final class MlsHandler
     }
 
     // The retry scheduler claims an in-flight transaction only after the grace period, so a
-    // sending that waited longer than that in the worker pool must leave the MLS to it
-    final OffsetDateTime aNow = APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ();
-    if (!aNow.isBefore (aMlsTx.getCreatedDT ().plus (APCoreConfig.getRecoveryGracePeriodInFlight ())))
+    // sending that waited longer than that in the worker pool must leave the MLS to it. The claim
+    // checks the creation date time atomically
+    if (APJdbcMetaManager.getOutboundTransactionMgr ()
+                         .claimForSending (aMlsTx.getID (), APCoreConfig.getRecoveryGracePeriodInFlight ())
+                         .isFailure ())
     {
       LOGGER.info ("The MLS of outbound transaction '" +
                    aMlsTx.getID () +
-                   "' was created before the in-flight grace period - leaving it to the retry scheduler");
-      return ESuccess.SUCCESS;
-    }
-
-    if (APJdbcMetaManager.getOutboundTransactionMgr ().claimForSending (aMlsTx.getID ()).isFailure ())
-    {
-      LOGGER.info ("The MLS of outbound transaction '" + aMlsTx.getID () + "' is no longer pending - not sending it here");
+                   "' is no longer pending or was created before the in-flight grace period - leaving it to the retry scheduler");
       return ESuccess.SUCCESS;
     }
 

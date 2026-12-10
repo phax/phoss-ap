@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.helger.annotation.Nonempty;
+import com.helger.annotation.Nonnegative;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.state.ESuccess;
 import com.helger.base.string.StringHelper;
@@ -37,23 +38,23 @@ import com.helger.db.api.helper.DBValueHelper;
 import com.helger.db.jdbc.callback.ConstantPreparedStatementDataProvider;
 import com.helger.db.jdbc.executor.DBExecutor;
 import com.helger.db.jdbc.executor.DBResultRow;
-import com.helger.phoss.ap.api.IJobClaimManager;
-import com.helger.phoss.ap.api.codelist.EJobClaimStatus;
+import com.helger.phoss.ap.api.IClaimManager;
+import com.helger.phoss.ap.api.codelist.EClaimStatus;
 import com.helger.phoss.ap.api.datetime.IAPTimestampManager;
-import com.helger.phoss.ap.api.model.JobClaimResult;
+import com.helger.phoss.ap.api.model.ClaimResult;
 
 /**
- * JDBC-backed implementation of {@link IJobClaimManager}. Stores the claims in the
- * <code>ap_job_claim</code> table. The primary key on job key and period key makes sure that only
- * one instance can insert the claim of a period, and a claim is only taken over with a conditional
+ * JDBC-backed implementation of {@link IClaimManager}. Stores the claims in the
+ * <code>ap_claim</code> table. The primary key on claim type and claim key makes sure that only
+ * one instance can insert a claim, and a claim is only taken over with a conditional
  * update, so that only one of several concurrent runs wins.
  *
  * @author Philip Helger
  * @since 0.15.0
  */
-public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobClaimManager
+public class ClaimManagerJdbc extends AbstractAPJdbcManager implements IClaimManager
 {
-  private static final Logger LOGGER = LoggerFactory.getLogger (JobClaimManagerJdbc.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger (ClaimManagerJdbc.class);
 
   private final String m_sTableName;
   private final String m_sHostName;
@@ -66,10 +67,10 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
    * @param sTableNamePrefix
    *        The database table name prefix. May not be <code>null</code>.
    */
-  public JobClaimManagerJdbc (@NonNull final IAPTimestampManager aTimestampMgr, @NonNull final String sTableNamePrefix)
+  public ClaimManagerJdbc (@NonNull final IAPTimestampManager aTimestampMgr, @NonNull final String sTableNamePrefix)
   {
     super (aTimestampMgr);
-    m_sTableName = sTableNamePrefix + "ap_job_claim";
+    m_sTableName = sTableNamePrefix + "ap_claim";
     m_sHostName = _determineHostName ();
   }
 
@@ -91,15 +92,15 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
     }
     catch (final UnknownHostException ex)
     {
-      LOGGER.warn ("Failed to determine the host name for job claim logging: " + ex.getMessage ());
+      LOGGER.warn ("Failed to determine the host name for claim logging: " + ex.getMessage ());
       return "unknown";
     }
   }
 
   @NonNull
-  private static String _getClaimDisplayName (@NonNull final String sJobKey, @NonNull final String sPeriodKey)
+  private static String _getClaimDisplayName (@NonNull final String sClaimType, @NonNull final String sClaimKey)
   {
-    return "job '" + sJobKey + "' for period '" + sPeriodKey + "'";
+    return "'" + sClaimType + "' claim of '" + sClaimKey + "'";
   }
 
   /**
@@ -107,41 +108,41 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
    *
    * @param aExecutor
    *        The executor to use. May not be <code>null</code>.
-   * @param sJobKey
-   *        The job key. May not be <code>null</code>.
-   * @param sPeriodKey
-   *        The period key. May not be <code>null</code>.
+   * @param sClaimType
+   *        The claim type. May not be <code>null</code>.
+   * @param sClaimKey
+   *        The claim key. May not be <code>null</code>.
    * @return <code>null</code> if the query failed, an empty list if there is no claim, or the list
    *         with the single row of the claim, consisting of the status and the claim date time.
    */
   @Nullable
   private ICommonsList <DBResultRow> _readClaim (@NonNull final DBExecutor aExecutor,
-                                                 @NonNull final String sJobKey,
-                                                 @NonNull final String sPeriodKey)
+                                                 @NonNull final String sClaimType,
+                                                 @NonNull final String sClaimKey)
   {
-    return aExecutor.queryAll ("SELECT status, claimed_dt FROM " + m_sTableName + " WHERE job_key=? AND period_key=?",
-                               new ConstantPreparedStatementDataProvider (sJobKey, sPeriodKey));
+    return aExecutor.queryAll ("SELECT status, claimed_dt FROM " + m_sTableName + " WHERE claim_type=? AND claim_key=?",
+                               new ConstantPreparedStatementDataProvider (sClaimType, sClaimKey));
   }
 
   @NonNull
-  private JobClaimResult _insertClaim (@NonNull final String sJobKey,
-                                       @NonNull final String sPeriodKey,
+  private ClaimResult _insertClaim (@NonNull final String sClaimType,
+                                       @NonNull final String sClaimKey,
                                        @NonNull final String sClaimToken,
                                        @NonNull final OffsetDateTime aNow,
                                        @NonNull final OffsetDateTime aLeaseEndDT)
   {
     final DBExecutor aExecutor = newExecutor ();
-    // When several instances start the same job at the same time, the primary key violation is the
+    // When several instances claim the same item at the same time, the primary key violation is the
     // expected outcome for all but one of them - so it must not be logged as an error
     aExecutor.exceptionCallbacks ().removeAll ();
     final Wrapper <Exception> aInsertEx = new Wrapper <> ();
     final long nRowsAffected = aExecutor.insertOrUpdateOrDelete ("INSERT INTO " +
                                                                  m_sTableName +
-                                                                 " (job_key, period_key, status, claim_token, claimed_dt, lease_end_dt, finished_dt)" +
+                                                                 " (claim_type, claim_key, status, claim_token, claimed_dt, lease_end_dt, finished_dt)" +
                                                                  " VALUES (?,?,?,?,?,?,NULL)",
-                                                                 new ConstantPreparedStatementDataProvider (sJobKey,
-                                                                                                            sPeriodKey,
-                                                                                                            EJobClaimStatus.CLAIMED.getID (),
+                                                                 new ConstantPreparedStatementDataProvider (sClaimType,
+                                                                                                            sClaimKey,
+                                                                                                            EClaimStatus.CLAIMED.getID (),
                                                                                                             sClaimToken,
                                                                                                             DBValueHelper.toTimestamp (aNow),
                                                                                                             DBValueHelper.toTimestamp (aLeaseEndDT)),
@@ -149,36 +150,38 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
                                                                  aInsertEx::set);
     if (nRowsAffected == 1)
     {
-      LOGGER.info ("Claimed " + _getClaimDisplayName (sJobKey, sPeriodKey) + " on host '" + m_sHostName + "'");
-      return JobClaimResult.claimed (sClaimToken);
+      if (LOGGER.isDebugEnabled ())
+        LOGGER.debug ("Claimed " + _getClaimDisplayName (sClaimType, sClaimKey) + " on host '" + m_sHostName + "'");
+      return ClaimResult.claimed (sClaimToken);
     }
 
     // Check if another instance inserted the claim in the meantime
-    final ICommonsList <DBResultRow> aRows = _readClaim (newExecutor (), sJobKey, sPeriodKey);
+    final ICommonsList <DBResultRow> aRows = _readClaim (newExecutor (), sClaimType, sClaimKey);
     if (aRows == null || aRows.isEmpty ())
     {
-      LOGGER.error ("Failed to insert the claim of " + _getClaimDisplayName (sJobKey, sPeriodKey), aInsertEx.get ());
-      return JobClaimResult.error ();
+      LOGGER.error ("Failed to insert the claim of " + _getClaimDisplayName (sClaimType, sClaimKey), aInsertEx.get ());
+      return ClaimResult.error ();
     }
 
-    LOGGER.info ("The " +
-                 _getClaimDisplayName (sJobKey, sPeriodKey) +
-                 " was claimed by another instance in the meantime - not running it on host '" +
-                 m_sHostName +
-                 "'");
-    return EJobClaimStatus.getFromIDOrNull (aRows.getFirstOrNull ().getAsString (0)) == EJobClaimStatus.DONE
-                                                                                                             ? JobClaimResult.alreadyDone ()
-                                                                                                             : JobClaimResult.inProgress ();
+    if (LOGGER.isDebugEnabled ())
+      LOGGER.debug ("The " +
+                    _getClaimDisplayName (sClaimType, sClaimKey) +
+                    " was claimed by another instance in the meantime - not running it on host '" +
+                    m_sHostName +
+                    "'");
+    return EClaimStatus.getFromIDOrNull (aRows.getFirstOrNull ().getAsString (0)) == EClaimStatus.DONE
+                                                                                                             ? ClaimResult.alreadyDone ()
+                                                                                                             : ClaimResult.inProgress ();
   }
 
   @NonNull
-  public JobClaimResult tryClaim (@NonNull @Nonempty final String sJobKey,
-                                  @NonNull @Nonempty final String sPeriodKey,
+  public ClaimResult tryClaim (@NonNull @Nonempty final String sClaimType,
+                                  @NonNull @Nonempty final String sClaimKey,
                                   @NonNull final Duration aLeaseDuration,
                                   final boolean bClaimIfDone)
   {
-    ValueEnforcer.notEmpty (sJobKey, "JobKey");
-    ValueEnforcer.notEmpty (sPeriodKey, "PeriodKey");
+    ValueEnforcer.notEmpty (sClaimType, "ClaimType");
+    ValueEnforcer.notEmpty (sClaimKey, "ClaimKey");
     ValueEnforcer.notNull (aLeaseDuration, "LeaseDuration");
     ValueEnforcer.isTrue (aLeaseDuration::isPositive, "LeaseDuration must be positive");
 
@@ -187,61 +190,62 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
     final OffsetDateTime aLeaseEndDT = aNow.plus (aLeaseDuration);
 
     final DBExecutor aExecutor = newExecutor ();
-    final ICommonsList <DBResultRow> aRows = _readClaim (aExecutor, sJobKey, sPeriodKey);
+    final ICommonsList <DBResultRow> aRows = _readClaim (aExecutor, sClaimType, sClaimKey);
     if (aRows == null)
     {
-      LOGGER.error ("Failed to read the claim of " + _getClaimDisplayName (sJobKey, sPeriodKey));
-      return JobClaimResult.error ();
+      LOGGER.error ("Failed to read the claim of " + _getClaimDisplayName (sClaimType, sClaimKey));
+      return ClaimResult.error ();
     }
 
     if (aRows.isEmpty ())
-      return _insertClaim (sJobKey, sPeriodKey, sClaimToken, aNow, aLeaseEndDT);
+      return _insertClaim (sClaimType, sClaimKey, sClaimToken, aNow, aLeaseEndDT);
 
     final DBResultRow aRow = aRows.getFirstOrNull ();
-    final EJobClaimStatus eOldStatus = EJobClaimStatus.getFromIDOrNull (aRow.getAsString (0));
+    final EClaimStatus eOldStatus = EClaimStatus.getFromIDOrNull (aRow.getAsString (0));
     if (eOldStatus == null)
     {
       LOGGER.error ("The claim of " +
-                    _getClaimDisplayName (sJobKey, sPeriodKey) +
+                    _getClaimDisplayName (sClaimType, sClaimKey) +
                     " has the unknown status '" +
                     aRow.getAsString (0) +
                     "'");
-      return JobClaimResult.error ();
+      return ClaimResult.error ();
     }
 
-    if (eOldStatus == EJobClaimStatus.DONE && !bClaimIfDone)
+    if (eOldStatus == EClaimStatus.DONE && !bClaimIfDone)
     {
-      LOGGER.info ("The " + _getClaimDisplayName (sJobKey, sPeriodKey) + " is already done - not running it again");
-      return JobClaimResult.alreadyDone ();
+      if (LOGGER.isDebugEnabled ())
+        LOGGER.debug ("The " + _getClaimDisplayName (sClaimType, sClaimKey) + " is already done - not running it again");
+      return ClaimResult.alreadyDone ();
     }
 
-    final ConstantPreparedStatementDataProvider aPSDP = new ConstantPreparedStatementDataProvider (EJobClaimStatus.CLAIMED.getID (),
+    final ConstantPreparedStatementDataProvider aPSDP = new ConstantPreparedStatementDataProvider (EClaimStatus.CLAIMED.getID (),
                                                                                                   sClaimToken,
                                                                                                   DBValueHelper.toTimestamp (aNow),
                                                                                                   DBValueHelper.toTimestamp (aLeaseEndDT),
-                                                                                                  sJobKey,
-                                                                                                  sPeriodKey,
-                                                                                                  EJobClaimStatus.FAILED.getID (),
-                                                                                                  EJobClaimStatus.CLAIMED.getID (),
+                                                                                                  sClaimType,
+                                                                                                  sClaimKey,
+                                                                                                  EClaimStatus.FAILED.getID (),
+                                                                                                  EClaimStatus.CLAIMED.getID (),
                                                                                                   DBValueHelper.toTimestamp (aNow));
     if (bClaimIfDone)
-      aPSDP.addValue (EJobClaimStatus.DONE.getID ());
+      aPSDP.addValue (EClaimStatus.DONE.getID ());
 
     // The conditions are checked again by the database, so that only one of several concurrent runs
     // takes over the claim
     final long nRowsAffected = aExecutor.insertOrUpdateOrDelete ("UPDATE " +
                                                                  m_sTableName +
                                                                  " SET status=?, claim_token=?, claimed_dt=?, lease_end_dt=?, finished_dt=NULL" +
-                                                                 " WHERE job_key=? AND period_key=?" +
+                                                                 " WHERE claim_type=? AND claim_key=?" +
                                                                  " AND (status=? OR (status=? AND lease_end_dt<=?)" +
                                                                  (bClaimIfDone ? " OR status=?" : "") +
                                                                  ")",
                                                                  aPSDP);
     if (nRowsAffected == 1)
     {
-      if (eOldStatus == EJobClaimStatus.CLAIMED)
+      if (eOldStatus == EClaimStatus.CLAIMED)
         LOGGER.warn ("Took over the " +
-                     _getClaimDisplayName (sJobKey, sPeriodKey) +
+                     _getClaimDisplayName (sClaimType, sClaimKey) +
                      " on host '" +
                      m_sHostName +
                      "', because the lease of the claim from " +
@@ -251,61 +255,63 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
         LOGGER.info ("Claimed the " +
                      eOldStatus.getID () +
                      " " +
-                     _getClaimDisplayName (sJobKey, sPeriodKey) +
+                     _getClaimDisplayName (sClaimType, sClaimKey) +
                      " again on host '" +
                      m_sHostName +
                      "'");
-      return JobClaimResult.claimed (sClaimToken);
+      return ClaimResult.claimed (sClaimToken);
     }
 
     if (nRowsAffected == 0)
     {
-      LOGGER.info ("The " +
-                   _getClaimDisplayName (sJobKey, sPeriodKey) +
-                   " is claimed by another run - not running it on host '" +
-                   m_sHostName +
-                   "'");
-      return JobClaimResult.inProgress ();
+      if (LOGGER.isDebugEnabled ())
+        LOGGER.debug ("The " +
+                      _getClaimDisplayName (sClaimType, sClaimKey) +
+                      " is claimed by another run - not running it on host '" +
+                      m_sHostName +
+                      "'");
+      return ClaimResult.inProgress ();
     }
 
-    LOGGER.error ("Failed to take over the claim of " + _getClaimDisplayName (sJobKey, sPeriodKey));
-    return JobClaimResult.error ();
+    LOGGER.error ("Failed to take over the claim of " + _getClaimDisplayName (sClaimType, sClaimKey));
+    return ClaimResult.error ();
   }
 
   @NonNull
-  private ESuccess _finishClaim (@NonNull @Nonempty final String sJobKey,
-                                 @NonNull @Nonempty final String sPeriodKey,
+  private ESuccess _finishClaim (@NonNull @Nonempty final String sClaimType,
+                                 @NonNull @Nonempty final String sClaimKey,
                                  @NonNull @Nonempty final String sClaimToken,
-                                 @NonNull final EJobClaimStatus eNewStatus)
+                                 @NonNull final EClaimStatus eNewStatus)
   {
-    ValueEnforcer.notEmpty (sJobKey, "JobKey");
-    ValueEnforcer.notEmpty (sPeriodKey, "PeriodKey");
+    ValueEnforcer.notEmpty (sClaimType, "ClaimType");
+    ValueEnforcer.notEmpty (sClaimKey, "ClaimKey");
     ValueEnforcer.notEmpty (sClaimToken, "ClaimToken");
 
     final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("UPDATE " +
                                                                       m_sTableName +
                                                                       " SET status=?, finished_dt=?" +
-                                                                      " WHERE job_key=? AND period_key=? AND claim_token=? AND status=?",
+                                                                      " WHERE claim_type=? AND claim_key=? AND claim_token=? AND status=?",
                                                                       new ConstantPreparedStatementDataProvider (eNewStatus.getID (),
                                                                                                                  DBValueHelper.toTimestamp (now ()),
-                                                                                                                 sJobKey,
-                                                                                                                 sPeriodKey,
+                                                                                                                 sClaimType,
+                                                                                                                 sClaimKey,
                                                                                                                  sClaimToken,
-                                                                                                                 EJobClaimStatus.CLAIMED.getID ()));
+                                                                                                                 EClaimStatus.CLAIMED.getID ()));
     if (nRowsAffected == 1)
     {
-      LOGGER.info ("Marked the claim of " +
-                   _getClaimDisplayName (sJobKey, sPeriodKey) +
-                   " as '" +
-                   eNewStatus.getID () +
-                   "' on host '" +
-                   m_sHostName +
-                   "'");
+      if (LOGGER.isDebugEnabled ())
+        LOGGER.debug ("Marked the claim of " +
+                      _getClaimDisplayName (sClaimType, sClaimKey) +
+                      " as '" +
+                      eNewStatus.getID () +
+                      "' on host '" +
+                      m_sHostName +
+                      "'");
       return ESuccess.SUCCESS;
     }
 
     LOGGER.warn ("Failed to mark the claim of " +
-                 _getClaimDisplayName (sJobKey, sPeriodKey) +
+                 _getClaimDisplayName (sClaimType, sClaimKey) +
                  " as '" +
                  eNewStatus.getID () +
                  "' on host '" +
@@ -315,19 +321,35 @@ public class JobClaimManagerJdbc extends AbstractAPJdbcManager implements IJobCl
   }
 
   @NonNull
-  public ESuccess markDone (@NonNull @Nonempty final String sJobKey,
-                           @NonNull @Nonempty final String sPeriodKey,
+  public ESuccess markDone (@NonNull @Nonempty final String sClaimType,
+                           @NonNull @Nonempty final String sClaimKey,
                            @NonNull @Nonempty final String sClaimToken)
   {
-    return _finishClaim (sJobKey, sPeriodKey, sClaimToken, EJobClaimStatus.DONE);
+    return _finishClaim (sClaimType, sClaimKey, sClaimToken, EClaimStatus.DONE);
   }
 
   @NonNull
-  public ESuccess markFailed (@NonNull @Nonempty final String sJobKey,
-                              @NonNull @Nonempty final String sPeriodKey,
+  public ESuccess markFailed (@NonNull @Nonempty final String sClaimType,
+                              @NonNull @Nonempty final String sClaimKey,
                               @NonNull @Nonempty final String sClaimToken)
   {
-    return _finishClaim (sJobKey, sPeriodKey, sClaimToken, EJobClaimStatus.FAILED);
+    return _finishClaim (sClaimType, sClaimKey, sClaimToken, EClaimStatus.FAILED);
+  }
+
+  @Nonnegative
+  public long deleteAllClaimedBefore (@NonNull @Nonempty final String sClaimType,
+                                      @NonNull final OffsetDateTime aClaimedBefore)
+  {
+    ValueEnforcer.notEmpty (sClaimType, "ClaimType");
+    ValueEnforcer.notNull (aClaimedBefore, "ClaimedBefore");
+
+    final long nRowsAffected = newExecutor ().insertOrUpdateOrDelete ("DELETE FROM " +
+                                                                      m_sTableName +
+                                                                      " WHERE claim_type=? AND claimed_dt<?",
+                                                                      new ConstantPreparedStatementDataProvider (sClaimType,
+                                                                                                                 DBValueHelper.toTimestamp (aClaimedBefore)));
+    // A negative value indicates an error, which was already logged by the executor
+    return Math.max (nRowsAffected, 0);
   }
 
   @Override

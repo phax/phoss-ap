@@ -22,14 +22,23 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.jspecify.annotations.NonNull;
@@ -51,11 +60,15 @@ import com.helger.config.source.appl.ConfigurationSourceFunction;
 import com.helger.peppol.mls.EPeppolMLSResponseCode;
 import com.helger.peppol.reporting.api.PeppolReportingItem;
 import com.helger.peppol.sbdh.EPeppolMLSType;
+import com.helger.peppol.sbdh.PeppolSBDHData;
 import com.helger.peppol.servicedomain.EPeppolNetwork;
+import com.helger.peppolid.factory.PeppolIdentifierFactory;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
 import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
+import com.helger.phoss.ap.api.codelist.EDuplicateDetectionMode;
 import com.helger.phoss.ap.api.codelist.EForwardingMode;
 import com.helger.phoss.ap.api.codelist.EInboundStatus;
 import com.helger.phoss.ap.api.codelist.EMlsReceptionStatus;
@@ -70,6 +83,7 @@ import com.helger.phoss.ap.api.config.APConfigProvider;
 import com.helger.phoss.ap.api.config.APConfigurationProperties;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
 import com.helger.phoss.ap.api.mgr.IDocumentForwarder;
+import com.helger.phoss.ap.api.model.ClaimResult;
 import com.helger.phoss.ap.api.model.ForwardingResult;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
 import com.helger.phoss.ap.api.model.MlsOutcome;
@@ -92,7 +106,8 @@ import com.helger.scope.mock.ScopeTestRule;
  * tests need the database, because the verdict is written to the inbound transaction.
  * <p>
  * It also covers <code>forwarding.mls.skip-uncorrelated</code> and the repeated correlation of an
- * inbound MLS. That cannot go into a separate test class, because the static DataSourceProvider of
+ * inbound MLS, and the duplicate detection on the SBDH level of a received document. That cannot go
+ * into a separate test class, because the static DataSourceProvider of
  * the database layer can only be initialised once per JVM.
  * </p>
  *
@@ -1027,5 +1042,201 @@ public final class InboundVerificationResultIntegrationTest
     final IOutboundTransaction aUpdated = APJdbcMetaManager.getOutboundTransactionMgr ().getByID (aTx.getID ());
     assertNotNull (aUpdated);
     assertSame (EReportingStatus.PENDING, aUpdated.getReportingStatus ());
+  }
+
+  /**
+   * Use the {@link MockControlledForwarder} as the primary forwarder for the receiving of documents,
+   * with MLS sending disabled.
+   *
+   * @param eSbdhMode
+   *        The duplicate detection mode on the SBDH level. May not be <code>null</code>.
+   */
+  private void _enableReceiving (@NonNull final EDuplicateDetectionMode eSbdhMode)
+  {
+    _overrideConfig (Map.of (APConfigurationProperties.FORWARDING_MODE,
+                             EForwardingMode.SPI.getID (),
+                             IDocumentForwarder.DEFAULT_CONFIG_KEY_PREFIX + APConfigurationProperties.FORWARDING_SPI_ID_SUFFIX,
+                             MockControlledForwarder.ID,
+                             APConfigurationProperties.PEPPOL_OWNER_SEATID,
+                             "POP000003",
+                             APConfigurationProperties.DUPLICATE_DETECTION_SBDH_MODE,
+                             eSbdhMode.getID ()));
+    synchronized (InboundVerificationResultIntegrationTest.class)
+    {
+      if (!(APCoreMetaManager.getForwarder () instanceof MockControlledForwarder))
+        APCoreMetaManager.init ();
+    }
+    assertTrue (APCoreMetaManager.getForwarder () instanceof MockControlledForwarder);
+  }
+
+  @NonNull
+  private static X509Certificate _getC2Certificate () throws Exception
+  {
+    final String sPath = "startup-check/pop000001.p12";
+    try (final InputStream aIS = InboundVerificationResultIntegrationTest.class.getClassLoader ()
+                                                                               .getResourceAsStream (sPath))
+    {
+      assumeTrue ("The test key store '" + sPath + "' is not available - skipping", aIS != null);
+      final KeyStore aKeyStore = KeyStore.getInstance ("PKCS12");
+      aKeyStore.load (aIS, "password".toCharArray ());
+      final X509Certificate ret = (X509Certificate) aKeyStore.getCertificate ("ap");
+      assertNotNull (ret);
+      return ret;
+    }
+  }
+
+  @NonNull
+  private static PeppolSBDHData _createBusinessDocumentSBD (@NonNull final String sSbdhInstanceID)
+  {
+    final PeppolIdentifierFactory aIF = PeppolIdentifierFactory.INSTANCE;
+    return new PeppolSBDHData (aIF).setSenderWithDefaultScheme ("9915:sender")
+                                   .setReceiverWithDefaultScheme ("9915:receiver")
+                                   .setDocumentType (aIF.createDocumentTypeIdentifierWithDefaultScheme ("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0::2.1"))
+                                   .setProcess (aIF.createProcessIdentifierWithDefaultScheme ("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"))
+                                   .setCountryC1 ("DE")
+                                   .setInstanceIdentifier (sSbdhInstanceID);
+  }
+
+  /**
+   * Receive a document like the AS4 layer does, with a new AS4 message ID each time.
+   *
+   * @param aSBD
+   *        The SBDH data of the received document. May not be <code>null</code>.
+   * @return The processing errors. Never <code>null</code>.
+   */
+  @NonNull
+  private static ICommonsList <String> _receive (@NonNull final PeppolSBDHData aSBD) throws Exception
+  {
+    return InboundOrchestrator.processIncomingDocument (LOG_PREFIX,
+                                                        "incoming-" + UUID.randomUUID (),
+                                                        UUID.randomUUID () + "@phoss-ap-test",
+                                                        _getC2Certificate (),
+                                                        null,
+                                                        aSBD,
+                                                        "<Invoice />".getBytes (StandardCharsets.UTF_8));
+  }
+
+  private static boolean _isSbdhRejection (@NonNull final ICommonsList <String> aErrors)
+  {
+    return aErrors.size () == 1 && aErrors.getFirstOrNull ().startsWith ("Rejecting duplicate SBDH instance");
+  }
+
+  @NonNull
+  private static ClaimResult _trySbdhClaim (@NonNull final String sSbdhInstanceID)
+  {
+    return APJdbcMetaManager.getClaimMgr ()
+                            .tryClaim (InboundOrchestrator.CLAIM_TYPE_INBOUND_SBDH,
+                                       sSbdhInstanceID,
+                                       Duration.ofMinutes (1),
+                                       false);
+  }
+
+  @Test
+  public void testDuplicateSBDHIsRejected () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+
+    assertTrue (_receive (_createBusinessDocumentSBD (sSbdhInstanceID)).isEmpty ());
+    assertTrue (_trySbdhClaim (sSbdhInstanceID).isAlreadyDone ());
+
+    // Same SBDH Instance Identifier with a different AS4 message ID
+    assertTrue (_isSbdhRejection (_receive (_createBusinessDocumentSBD (sSbdhInstanceID))));
+  }
+
+  @Test
+  public void testDuplicateSBDHReceivedConcurrentlyIsStoredOnce () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+    final int nRuns = 8;
+
+    // Like the same document arriving at several instances at the same time - issue #147
+    final ExecutorService aES = Executors.newFixedThreadPool (nRuns);
+    try
+    {
+      final CountDownLatch aStart = new CountDownLatch (1);
+      final ICommonsList <Future <ICommonsList <String>>> aFutures = new CommonsArrayList <> ();
+      for (int i = 0; i < nRuns; ++i)
+        aFutures.add (aES.submit ( () -> {
+          aStart.await ();
+          return _receive (_createBusinessDocumentSBD (sSbdhInstanceID));
+        }));
+      aStart.countDown ();
+
+      int nAccepted = 0;
+      for (final Future <ICommonsList <String>> aFuture : aFutures)
+      {
+        final ICommonsList <String> aErrors = aFuture.get (60, TimeUnit.SECONDS);
+        if (aErrors.isEmpty ())
+          nAccepted++;
+        else
+          assertTrue (aErrors.toString (), _isSbdhRejection (aErrors));
+      }
+      assertEquals (1, nAccepted);
+    }
+    finally
+    {
+      aES.shutdownNow ();
+    }
+  }
+
+  @Test
+  public void testDuplicateSBDHOfFailedReceiptIsAccepted () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+
+    // Like another instance that is receiving the same document right now
+    final ClaimResult aOtherClaim = _trySbdhClaim (sSbdhInstanceID);
+    assertTrue (aOtherClaim.isSuccess ());
+    assertTrue (_isSbdhRejection (_receive (_createBusinessDocumentSBD (sSbdhInstanceID))));
+
+    // The other instance failed to store it, so C2 may send it again
+    assertTrue (aClaimMgr.markFailed (InboundOrchestrator.CLAIM_TYPE_INBOUND_SBDH,
+                                      sSbdhInstanceID,
+                                      aOtherClaim.getClaimToken ())
+                         .isSuccess ());
+    assertTrue (_receive (_createBusinessDocumentSBD (sSbdhInstanceID)).isEmpty ());
+    assertTrue (_trySbdhClaim (sSbdhInstanceID).isAlreadyDone ());
+  }
+
+  @Test
+  public void testRejectedDocumentReleasesSbdhClaim () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+
+    // An MLS whose sender is not the SPIS participant of C2 is rejected after the duplicate check
+    final PeppolSBDHData aSBD = _createBusinessDocumentSBD (sSbdhInstanceID).setDocumentType (EPredefinedDocumentTypeIdentifier.PEPPOL_MLS_1_0)
+                                                                            .setProcess (EPredefinedProcessIdentifier.urn_peppol_edec_mls);
+    final ICommonsList <String> aErrors = _receive (aSBD);
+    assertEquals (1, aErrors.size ());
+    assertTrue (aErrors.getFirstOrNull ().startsWith ("The MLS sender"));
+
+    // The document was not stored, so the claim was released
+    final ClaimResult aClaim = _trySbdhClaim (sSbdhInstanceID);
+    assertTrue (aClaim.isSuccess ());
+    assertTrue (APJdbcMetaManager.getClaimMgr ()
+                                 .markFailed (InboundOrchestrator.CLAIM_TYPE_INBOUND_SBDH,
+                                              sSbdhInstanceID,
+                                              aClaim.getClaimToken ())
+                                 .isSuccess ());
+  }
+
+  @Test
+  public void testDuplicateSBDHIsStoredAndFlagged () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.STORE_AND_FLAG);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+
+    // Like another instance that is receiving the same document right now
+    assertTrue (_trySbdhClaim (sSbdhInstanceID).isSuccess ());
+
+    assertTrue (_receive (_createBusinessDocumentSBD (sSbdhInstanceID)).isEmpty ());
+    final IInboundTransaction aTx = APJdbcMetaManager.getInboundTransactionMgr ().getBySbdhInstanceID (sSbdhInstanceID);
+    assertNotNull (aTx);
+    assertTrue (aTx.isDuplicateSBDH ());
   }
 }

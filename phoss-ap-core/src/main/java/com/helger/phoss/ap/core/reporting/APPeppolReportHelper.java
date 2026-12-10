@@ -58,10 +58,10 @@ import com.helger.peppolid.factory.IIdentifierFactory;
 import com.helger.peppolid.peppol.spis.SPIDHelper;
 import com.helger.phase4.logging.Phase4LoggerFactory;
 import com.helger.phase4.peppol.Phase4PeppolSendingReport;
-import com.helger.phoss.ap.api.IJobClaimManager;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.config.APConfigProvider;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
-import com.helger.phoss.ap.api.model.JobClaimResult;
+import com.helger.phoss.ap.api.model.ClaimResult;
 import com.helger.phoss.ap.api.model.OutboundSubmitResult;
 import com.helger.phoss.ap.api.otel.CPhossAPOtel;
 import com.helger.telemetry.Telemetry;
@@ -80,11 +80,12 @@ import com.helger.phoss.ap.db.APJdbcMetaManager;
 public final class APPeppolReportHelper
 {
   /**
-   * The job key used to claim the creation and sending of the Peppol Reports of a period.
+   * The claim type used to claim the creation and sending of the Peppol Reports of a period. The
+   * claim key is the period in the format <code>yyyy-MM</code>.
    *
    * @since 0.15.0
    */
-  public static final String JOB_KEY_PEPPOL_REPORTING = "peppol-reporting";
+  public static final String CLAIM_TYPE_PEPPOL_REPORTING = "peppol-reporting";
 
   private static final Logger LOGGER = Phase4LoggerFactory.getLogger (APPeppolReportHelper.class);
 
@@ -603,16 +604,22 @@ public final class APPeppolReportHelper
   {
     ValueEnforcer.notNull (aYearMonth, "YearMonth");
 
-    final IJobClaimManager aClaimMgr = APJdbcMetaManager.getJobClaimMgr ();
-    final String sPeriodKey = aYearMonth.toString ();
-    final JobClaimResult aClaim = aClaimMgr.tryClaim (JOB_KEY_PEPPOL_REPORTING,
-                                                      sPeriodKey,
-                                                      APCoreConfig.getPeppolReportingClaimLease (),
-                                                      bForce);
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimKey = aYearMonth.toString ();
+    final ClaimResult aClaim = aClaimMgr.tryClaim (CLAIM_TYPE_PEPPOL_REPORTING,
+                                                   sClaimKey,
+                                                   APCoreConfig.getPeppolReportingClaimLease (),
+                                                   bForce);
     if (aClaim.isAlreadyDone ())
+    {
+      LOGGER.info ("The Peppol Reports for " + aYearMonth + " were already sent - not sending them again");
       return EPeppolReportingRunResult.ALREADY_DONE;
+    }
     if (aClaim.isInProgress ())
+    {
+      LOGGER.info ("The Peppol Reports for " + aYearMonth + " are currently sent by another run - not sending them");
       return EPeppolReportingRunResult.IN_PROGRESS;
+    }
     if (aClaim.isFailure ())
     {
       LOGGER.error ("Failed to claim the creation and sending of the Peppol Reports for " +
@@ -626,6 +633,7 @@ public final class APPeppolReportHelper
       return EPeppolReportingRunResult.FAILURE;
     }
 
+    LOGGER.info ("Claimed the creation and sending of the Peppol Reports for " + aYearMonth);
     ESuccess eSuccess = ESuccess.FAILURE;
     try
     {
@@ -635,9 +643,9 @@ public final class APPeppolReportHelper
     {
       // A failed run can be claimed again, e.g. via the API
       if (eSuccess.isSuccess ())
-        aClaimMgr.markDone (JOB_KEY_PEPPOL_REPORTING, sPeriodKey, aClaim.getClaimToken ());
+        aClaimMgr.markDone (CLAIM_TYPE_PEPPOL_REPORTING, sClaimKey, aClaim.getClaimToken ());
       else
-        aClaimMgr.markFailed (JOB_KEY_PEPPOL_REPORTING, sPeriodKey, aClaim.getClaimToken ());
+        aClaimMgr.markFailed (CLAIM_TYPE_PEPPOL_REPORTING, sClaimKey, aClaim.getClaimToken ());
     }
     return eSuccess.isSuccess () ? EPeppolReportingRunResult.SUCCESS : EPeppolReportingRunResult.FAILURE;
   }

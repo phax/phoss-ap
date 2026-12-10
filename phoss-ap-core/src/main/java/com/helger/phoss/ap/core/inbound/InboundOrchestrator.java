@@ -58,6 +58,7 @@ import com.helger.peppolid.factory.IIdentifierFactory;
 import com.helger.peppolid.peppol.PeppolIdentifierHelper;
 import com.helger.peppolid.peppol.spis.SPIDHelper;
 import com.helger.phoss.ap.api.CPhossAP;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.IInboundForwardingAttemptManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
@@ -73,6 +74,7 @@ import com.helger.phoss.ap.api.config.APConfigurationProperties;
 import com.helger.phoss.ap.api.datetime.IAPTimestampManager;
 import com.helger.phoss.ap.api.mgr.IDocumentForwarder;
 import com.helger.phoss.ap.api.mgr.IDocumentPayloadManager;
+import com.helger.phoss.ap.api.model.ClaimResult;
 import com.helger.phoss.ap.api.model.ForwardableDocument;
 import com.helger.phoss.ap.api.model.ForwardingResult;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
@@ -125,6 +127,20 @@ public final class InboundOrchestrator
    * @since 0.12.0
    */
   public static final String ERROR_DETAILS_VERIFICATION_REJECTED = "VERIFICATION_REJECTED";
+  /**
+   * The claim type used for the duplicate detection on the SBDH Instance Identifier level. The
+   * claim key is the SBDH Instance Identifier of the received document.
+   *
+   * @since 0.15.0
+   */
+  public static final String CLAIM_TYPE_INBOUND_SBDH = "inbound-sbdh";
+
+  /**
+   * The lease of an SBDH claim. It must be longer than the time between the receipt of a document
+   * and the creation of its inbound transaction (including the storage of the payload). After that
+   * time, a duplicate may take over the claim of an instance that stopped while receiving.
+   */
+  private static final Duration SBDH_CLAIM_LEASE = Duration.ofMinutes (10);
 
   private static final String EXPECTED_MLS_PREFIX = SPIDHelper.SPIS_PARTICIPANT_ID_SCHEME + ":";
 
@@ -1160,6 +1176,29 @@ public final class InboundOrchestrator
   }
 
   /**
+   * Finish the SBDH claim of a received document.
+   *
+   * @param sSbdhInstanceID
+   *        The SBDH Instance Identifier of the received document. May not be <code>null</code>.
+   * @param sClaimToken
+   *        The token of the won claim. May not be <code>null</code>.
+   * @param bStored
+   *        <code>true</code> if the inbound transaction was created, so that the SBDH Instance
+   *        Identifier is known from now on. <code>false</code> if the document was not stored, so
+   *        that a resending of it is not considered a duplicate.
+   */
+  private static void _finishSbdhClaim (@NonNull final String sSbdhInstanceID,
+                                        @NonNull final String sClaimToken,
+                                        final boolean bStored)
+  {
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+    if (bStored)
+      aClaimMgr.markDone (CLAIM_TYPE_INBOUND_SBDH, sSbdhInstanceID, sClaimToken);
+    else
+      aClaimMgr.markFailed (CLAIM_TYPE_INBOUND_SBDH, sSbdhInstanceID, sClaimToken);
+  }
+
+  /**
    * Process an inbound Peppol document received via the Peppol Network. This performs duplicate
    * detection, receiver checks, payload storage, persistence, optional verification, incoming MLS
    * correlation and forwarding to the configured C4 endpoint. All side effects (DB updates,
@@ -1200,6 +1239,8 @@ public final class InboundOrchestrator
     try (final ITelemetrySpan aSpan = Telemetry.startSpan (CPhossAPOtel.SPAN_INBOUND_RECEIVE,
                                                            ETelemetrySpanKind.CONSUMER))
     {
+      // The token of the won SBDH claim, as long as it is not finished
+      String sSbdhClaimToken = null;
       try
       {
         final IAPTimestampManager aTimestampMgr = APBasicMetaManager.getTimestampMgr ();
@@ -1274,7 +1315,28 @@ public final class InboundOrchestrator
             LOGGER.error (sLogPrefix + sMsg);
           }
 
-          if (aInboundMgr.containsBySbdhInstanceID (sSbdhInstanceID))
+          // The claim is atomic, so that a duplicate is detected even if it is received concurrently,
+          // e.g. by another instance. A failed or interrupted receipt of the same SBDH Instance
+          // Identifier is not a duplicate - its claim can be won again
+          final ClaimResult aSbdhClaim = APJdbcMetaManager.getClaimMgr ()
+                                                          .tryClaim (CLAIM_TYPE_INBOUND_SBDH,
+                                                                     sSbdhInstanceID,
+                                                                     SBDH_CLAIM_LEASE,
+                                                                     false);
+          if (aSbdhClaim.isSuccess ())
+            sSbdhClaimToken = aSbdhClaim.getClaimToken ();
+          else
+            if (aSbdhClaim.isError ())
+              LOGGER.error (sLogPrefix +
+                            "Failed to claim the SBDH instance '" +
+                            sSbdhInstanceID +
+                            "' - only checking the existing inbound transactions for duplicates");
+
+          // The existing transactions are still checked, for the documents that were received before
+          // the claims existed and after the claims were deleted
+          if (aSbdhClaim.isAlreadyDone () ||
+              aSbdhClaim.isInProgress () ||
+              aInboundMgr.containsBySbdhInstanceID (sSbdhInstanceID))
           {
             bIsDuplicateSBDH = true;
             aDupSpan.setAttribute (CPhossAPOtel.ATTR_IS_DUPLICATE_SBDH, true);
@@ -1406,6 +1468,14 @@ public final class InboundOrchestrator
         if (aInboundTx == null)
           throw new IllegalStateException ("Failed to store incoming transaction");
 
+        if (sSbdhClaimToken != null)
+        {
+          // The document is persisted - from now on, its SBDH Instance Identifier is known. This is
+          // done before the forwarding, so that the lease cannot expire during a long forwarding
+          _finishSbdhClaim (sSbdhInstanceID, sSbdhClaimToken, true);
+          sSbdhClaimToken = null;
+        }
+
         // Call callbacks
         for (final var aHandler : APCoreMetaManager.getAllLifecycleHandlers ())
           aHandler.onInboundDocumentReceived (sTxID,
@@ -1473,6 +1543,13 @@ public final class InboundOrchestrator
       {
         aSpan.recordException (ex).setStatusError (ex.getMessage ());
         throw ex;
+      }
+      finally
+      {
+        // The document was not stored (rejected or failed), so the same SBDH Instance Identifier
+        // must not be considered a duplicate when it is received again
+        if (sSbdhClaimToken != null)
+          _finishSbdhClaim (aPeppolSBD.getInstanceIdentifier (), sSbdhClaimToken, false);
       }
     }
   }

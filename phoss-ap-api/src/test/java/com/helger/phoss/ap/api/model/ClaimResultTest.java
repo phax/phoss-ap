@@ -24,16 +24,16 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 /**
- * Test class for class {@link JobClaimResult}.
+ * Test class for class {@link ClaimResult}.
  *
  * @author Philip Helger
  */
-public final class JobClaimResultTest
+public final class ClaimResultTest
 {
   @Test
   public void testClaimed ()
   {
-    final JobClaimResult aResult = JobClaimResult.claimed ("token");
+    final ClaimResult aResult = ClaimResult.claimed ("token");
     assertTrue (aResult.isSuccess ());
     assertFalse (aResult.isAlreadyDone ());
     assertFalse (aResult.isInProgress ());
@@ -44,7 +44,7 @@ public final class JobClaimResultTest
   @Test
   public void testAlreadyDone ()
   {
-    final JobClaimResult aResult = JobClaimResult.alreadyDone ();
+    final ClaimResult aResult = ClaimResult.alreadyDone ();
     assertFalse (aResult.isSuccess ());
     assertTrue (aResult.isAlreadyDone ());
     assertFalse (aResult.isInProgress ());
@@ -55,7 +55,7 @@ public final class JobClaimResultTest
   @Test
   public void testInProgress ()
   {
-    final JobClaimResult aResult = JobClaimResult.inProgress ();
+    final ClaimResult aResult = ClaimResult.inProgress ();
     assertFalse (aResult.isSuccess ());
     assertFalse (aResult.isAlreadyDone ());
     assertTrue (aResult.isInProgress ());
@@ -66,7 +66,7 @@ public final class JobClaimResultTest
   @Test
   public void testError ()
   {
-    final JobClaimResult aResult = JobClaimResult.error ();
+    final ClaimResult aResult = ClaimResult.error ();
     assertFalse (aResult.isSuccess ());
     assertFalse (aResult.isAlreadyDone ());
     assertFalse (aResult.isInProgress ());
@@ -77,6 +77,6 @@ public final class JobClaimResultTest
   @Test (expected = IllegalArgumentException.class)
   public void testClaimedEmptyToken ()
   {
-    JobClaimResult.claimed ("");
+    ClaimResult.claimed ("");
   }
 }

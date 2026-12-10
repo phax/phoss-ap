@@ -1074,6 +1074,32 @@ public final class APCoreConfig
   }
 
   /**
+   * @return How long the SBDH Instance Identifier of a received document is remembered for the
+   *         duplicate detection. Never <code>null</code> and never below
+   *         {@link APConfigurationProperties#DUPLICATE_DETECTION_SBDH_RETENTION_MIN}.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static Duration getDuplicateDetectionSBDHRetention ()
+  {
+    final Duration ret = _getDuration (APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION,
+                                       APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION_DEFAULT);
+    if (ret.compareTo (APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION_MIN) >= 0)
+      return ret;
+
+    // A short retention would delete the claims of documents that are still being received
+    if (WARNED_INVALID_VALUES.add (APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION))
+      LOGGER.warn ("The configuration key '" +
+                   APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION +
+                   "' has the value '" +
+                   ret +
+                   "' which is below the minimum - using '" +
+                   APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION_MIN +
+                   "' instead");
+    return APConfigurationProperties.DUPLICATE_DETECTION_SBDH_RETENTION_MIN;
+  }
+
+  /**
    * @return {@code true} if the archival background scheduler is enabled.
    */
   public static boolean isArchivalSchedulerEnabled ()

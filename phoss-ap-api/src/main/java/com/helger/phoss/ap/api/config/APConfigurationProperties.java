@@ -539,6 +539,18 @@ public final class APConfigurationProperties
   // Duplicate detection
   public static final String DUPLICATE_DETECTION_AS4_MODE = "duplicate.detection.as4.mode";
   public static final String DUPLICATE_DETECTION_SBDH_MODE = "duplicate.detection.sbdh.mode";
+  /**
+   * How long the SBDH Instance Identifier of a received document is remembered for the duplicate
+   * detection, independent of the archival and the cleanup of the transaction itself. Values below
+   * {@link #DUPLICATE_DETECTION_SBDH_RETENTION_MIN} are raised to that minimum.
+   *
+   * @since 0.15.0
+   */
+  public static final String DUPLICATE_DETECTION_SBDH_RETENTION = "duplicate.detection.sbdh.retention";
+  /** @since 0.15.0 */
+  public static final Duration DUPLICATE_DETECTION_SBDH_RETENTION_DEFAULT = Duration.ofDays (90);
+  /** @since 0.15.0 */
+  public static final Duration DUPLICATE_DETECTION_SBDH_RETENTION_MIN = Duration.ofDays (1);
 
   // Archival
   public static final String ARCHIVAL_SCHEDULER_ENABLED = "archival.scheduler.enabled";

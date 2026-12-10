@@ -36,7 +36,7 @@ import com.helger.phase4.duplicate.IAS4DuplicateManager;
 import com.helger.phoss.ap.api.IArchivalManager;
 import com.helger.phoss.ap.api.IInboundForwardingAttemptManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
-import com.helger.phoss.ap.api.IJobClaimManager;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.IOutboundSendingAttemptManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
 import com.helger.phoss.ap.api.config.APConfigProvider;
@@ -69,7 +69,7 @@ public final class APJdbcMetaManager extends AbstractGlobalSingleton
   private IArchivalManager m_aArchivalMgr;
   private MlsMetricsManagerJdbc m_aMlsMetricsMgr;
   private AS4DuplicateManagerJdbc m_aAS4DuplicateMgr;
-  private JobClaimManagerJdbc m_aJobClaimMgr;
+  private ClaimManagerJdbc m_aClaimMgr;
 
   /**
    * @deprecated Only called via reflection
@@ -149,7 +149,7 @@ public final class APJdbcMetaManager extends AbstractGlobalSingleton
       m_aArchivalMgr = new ArchivalManagerJdbc (aTimestampMgr, sTableNamePrefix, eDBType);
       m_aMlsMetricsMgr = new MlsMetricsManagerJdbc (aTimestampMgr, sTableNamePrefix);
       m_aAS4DuplicateMgr = new AS4DuplicateManagerJdbc (aTimestampMgr, sTableNamePrefix);
-      m_aJobClaimMgr = new JobClaimManagerJdbc (aTimestampMgr, sTableNamePrefix);
+      m_aClaimMgr = new ClaimManagerJdbc (aTimestampMgr, sTableNamePrefix);
 
       LOGGER.info (ClassHelper.getClassLocalName (this) + " was initialized");
     }
@@ -249,12 +249,12 @@ public final class APJdbcMetaManager extends AbstractGlobalSingleton
   }
 
   /**
-   * @return The job claim manager. Never <code>null</code>.
+   * @return The claim manager. Never <code>null</code>.
    * @since 0.15.0
    */
   @NonNull
-  public static IJobClaimManager getJobClaimMgr ()
+  public static IClaimManager getClaimMgr ()
   {
-    return getInstance ().m_aJobClaimMgr;
+    return getInstance ().m_aClaimMgr;
   }
 }

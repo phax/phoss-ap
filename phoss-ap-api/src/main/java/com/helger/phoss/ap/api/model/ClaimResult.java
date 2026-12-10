@@ -24,13 +24,13 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.state.ISuccessIndicator;
 import com.helger.base.tostring.ToStringGenerator;
-import com.helger.phoss.ap.api.codelist.EJobClaimStatus;
+import com.helger.phoss.ap.api.codelist.EClaimStatus;
 
 /**
- * Immutable result of trying to claim a job for a period. Exactly one of the following applies:
+ * Immutable result of trying to claim an item. Exactly one of the following applies:
  * <ul>
  * <li>the claim was won - {@link #isSuccess()} and {@link #getClaimToken()} is set</li>
- * <li>the job is already done for the period - {@link #isAlreadyDone()}</li>
+ * <li>the item is already done - {@link #isAlreadyDone()}</li>
  * <li>another run holds an active claim - {@link #isInProgress()}</li>
  * <li>the claim could not be determined because of a technical error - {@link #isError()}</li>
  * </ul>
@@ -39,16 +39,16 @@ import com.helger.phoss.ap.api.codelist.EJobClaimStatus;
  * @since 0.15.0
  */
 @Immutable
-public final class JobClaimResult implements ISuccessIndicator
+public final class ClaimResult implements ISuccessIndicator
 {
-  private static final JobClaimResult ALREADY_DONE = new JobClaimResult (null, EJobClaimStatus.DONE);
-  private static final JobClaimResult IN_PROGRESS = new JobClaimResult (null, EJobClaimStatus.CLAIMED);
-  private static final JobClaimResult ERROR = new JobClaimResult (null, null);
+  private static final ClaimResult ALREADY_DONE = new ClaimResult (null, EClaimStatus.DONE);
+  private static final ClaimResult IN_PROGRESS = new ClaimResult (null, EClaimStatus.CLAIMED);
+  private static final ClaimResult ERROR = new ClaimResult (null, null);
 
   private final String m_sClaimToken;
-  private final EJobClaimStatus m_eBlockingStatus;
+  private final EClaimStatus m_eBlockingStatus;
 
-  private JobClaimResult (@Nullable final String sClaimToken, @Nullable final EJobClaimStatus eBlockingStatus)
+  private ClaimResult (@Nullable final String sClaimToken, @Nullable final EClaimStatus eBlockingStatus)
   {
     m_sClaimToken = sClaimToken;
     m_eBlockingStatus = eBlockingStatus;
@@ -64,20 +64,20 @@ public final class JobClaimResult implements ISuccessIndicator
   }
 
   /**
-   * @return <code>true</code> if the job is already done for the period and was therefore not
+   * @return <code>true</code> if the item is already done and was therefore not
    *         claimed.
    */
   public boolean isAlreadyDone ()
   {
-    return m_sClaimToken == null && m_eBlockingStatus == EJobClaimStatus.DONE;
+    return m_sClaimToken == null && m_eBlockingStatus == EClaimStatus.DONE;
   }
 
   /**
-   * @return <code>true</code> if another run holds an active claim for the period.
+   * @return <code>true</code> if another run holds an active claim for the item.
    */
   public boolean isInProgress ()
   {
-    return m_sClaimToken == null && m_eBlockingStatus == EJobClaimStatus.CLAIMED;
+    return m_sClaimToken == null && m_eBlockingStatus == EClaimStatus.CLAIMED;
   }
 
   /**
@@ -116,27 +116,27 @@ public final class JobClaimResult implements ISuccessIndicator
    * @return Never <code>null</code>.
    */
   @NonNull
-  public static JobClaimResult claimed (@NonNull @Nonempty final String sClaimToken)
+  public static ClaimResult claimed (@NonNull @Nonempty final String sClaimToken)
   {
     ValueEnforcer.notEmpty (sClaimToken, "ClaimToken");
-    return new JobClaimResult (sClaimToken, null);
+    return new ClaimResult (sClaimToken, null);
   }
 
   /**
-   * @return A result stating that the job is already done for the period. Never <code>null</code>.
+   * @return A result stating that the item is already done. Never <code>null</code>.
    */
   @NonNull
-  public static JobClaimResult alreadyDone ()
+  public static ClaimResult alreadyDone ()
   {
     return ALREADY_DONE;
   }
 
   /**
-   * @return A result stating that another run holds an active claim for the period. Never
+   * @return A result stating that another run holds an active claim for the item. Never
    *         <code>null</code>.
    */
   @NonNull
-  public static JobClaimResult inProgress ()
+  public static ClaimResult inProgress ()
   {
     return IN_PROGRESS;
   }
@@ -146,7 +146,7 @@ public final class JobClaimResult implements ISuccessIndicator
    *         Never <code>null</code>.
    */
   @NonNull
-  public static JobClaimResult error ()
+  public static ClaimResult error ()
   {
     return ERROR;
   }

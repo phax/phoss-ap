@@ -25,21 +25,21 @@ import org.junit.Test;
 import com.helger.base.string.StringHelper;
 
 /**
- * Test class for class {@link EJobClaimStatus}.
+ * Test class for class {@link EClaimStatus}.
  *
  * @author Philip Helger
  */
-public final class EJobClaimStatusTest
+public final class EClaimStatusTest
 {
   @Test
   public void testBasic ()
   {
-    for (final EJobClaimStatus e : EJobClaimStatus.values ())
+    for (final EClaimStatus e : EClaimStatus.values ())
     {
       assertTrue (StringHelper.isNotEmpty (e.getID ()));
-      assertSame (e, EJobClaimStatus.getFromIDOrNull (e.getID ()));
+      assertSame (e, EClaimStatus.getFromIDOrNull (e.getID ()));
     }
-    assertNull (EJobClaimStatus.getFromIDOrNull (null));
-    assertNull (EJobClaimStatus.getFromIDOrNull ("bla"));
+    assertNull (EClaimStatus.getFromIDOrNull (null));
+    assertNull (EClaimStatus.getFromIDOrNull ("bla"));
   }
 }

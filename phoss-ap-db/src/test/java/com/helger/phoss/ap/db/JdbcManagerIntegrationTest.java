@@ -55,7 +55,7 @@ import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
 import com.helger.phoss.ap.api.IArchivalManager;
 import com.helger.phoss.ap.api.IInboundForwardingAttemptManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
-import com.helger.phoss.ap.api.IJobClaimManager;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.IOutboundSendingAttemptManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
 import com.helger.phoss.ap.api.codelist.EAttemptStatus;
@@ -70,7 +70,7 @@ import com.helger.phoss.ap.api.model.IInboundForwardingAttempt;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
 import com.helger.phoss.ap.api.model.IOutboundSendingAttempt;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
-import com.helger.phoss.ap.api.model.JobClaimResult;
+import com.helger.phoss.ap.api.model.ClaimResult;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.scope.mock.ScopeTestRule;
 
@@ -2649,106 +2649,106 @@ public final class JdbcManagerIntegrationTest
   }
 
   @Test
-  public void testJobClaimLifecycle () throws Exception
+  public void testClaimLifecycle () throws Exception
   {
-    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
-    final String sJobKey = _uniqueID ();
-    final String sPeriodKey = "2026-11";
+    final IClaimManager aMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = _uniqueID ();
+    final String sClaimKey = "2026-11";
     final Duration aLease = Duration.ofHours (1);
 
-    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    final ClaimResult aClaim = aMgr.tryClaim (sClaimType, sClaimKey, aLease, false);
     assertTrue (aClaim.isSuccess ());
     assertNotNull (aClaim.getClaimToken ());
 
     // A second instance must not get an active claim - not even when forced
-    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false)).isInProgress ());
-    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sJobKey, sPeriodKey, aLease, true)).isInProgress ());
+    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sClaimType, sClaimKey, aLease, false)).isInProgress ());
+    assertTrue (_onOtherConnection ( () -> aMgr.tryClaim (sClaimType, sClaimKey, aLease, true)).isInProgress ());
 
-    // Another period of the same job is independent
-    assertTrue (aMgr.tryClaim (sJobKey, "2026-12", aLease, false).isSuccess ());
+    // Another key of the same type is independent
+    assertTrue (aMgr.tryClaim (sClaimType, "2026-12", aLease, false).isSuccess ());
 
-    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markDone (sClaimType, sClaimKey, aClaim.getClaimToken ()).isSuccess ());
     // Finishing twice does not work
-    assertFalse (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    assertFalse (aMgr.markDone (sClaimType, sClaimKey, aClaim.getClaimToken ()).isSuccess ());
 
-    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isAlreadyDone ());
+    assertTrue (aMgr.tryClaim (sClaimType, sClaimKey, aLease, false).isAlreadyDone ());
 
-    // Forced claim of a done job
-    final JobClaimResult aForcedClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, true);
+    // Forced claim of a done item
+    final ClaimResult aForcedClaim = aMgr.tryClaim (sClaimType, sClaimKey, aLease, true);
     assertTrue (aForcedClaim.isSuccess ());
     assertFalse (aForcedClaim.getClaimToken ().equals (aClaim.getClaimToken ()));
-    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isInProgress ());
+    assertTrue (aMgr.tryClaim (sClaimType, sClaimKey, aLease, false).isInProgress ());
     // The old token must not finish the new claim
-    assertFalse (aMgr.markFailed (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
-    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aForcedClaim.getClaimToken ()).isSuccess ());
+    assertFalse (aMgr.markFailed (sClaimType, sClaimKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markDone (sClaimType, sClaimKey, aForcedClaim.getClaimToken ()).isSuccess ());
   }
 
   @Test
-  public void testJobClaimFailedIsClaimedAgain ()
+  public void testClaimFailedIsClaimedAgain ()
   {
-    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
-    final String sJobKey = _uniqueID ();
-    final String sPeriodKey = "2026-11";
+    final IClaimManager aMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = _uniqueID ();
+    final String sClaimKey = "2026-11";
     final Duration aLease = Duration.ofHours (1);
 
-    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    final ClaimResult aClaim = aMgr.tryClaim (sClaimType, sClaimKey, aLease, false);
     assertTrue (aClaim.isSuccess ());
-    assertTrue (aMgr.markFailed (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markFailed (sClaimType, sClaimKey, aClaim.getClaimToken ()).isSuccess ());
 
-    final JobClaimResult aSecondClaim = aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false);
+    final ClaimResult aSecondClaim = aMgr.tryClaim (sClaimType, sClaimKey, aLease, false);
     assertTrue (aSecondClaim.isSuccess ());
-    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aSecondClaim.getClaimToken ()).isSuccess ());
-    assertTrue (aMgr.tryClaim (sJobKey, sPeriodKey, aLease, false).isAlreadyDone ());
+    assertTrue (aMgr.markDone (sClaimType, sClaimKey, aSecondClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.tryClaim (sClaimType, sClaimKey, aLease, false).isAlreadyDone ());
   }
 
   @Test
-  public void testJobClaimExpiredLeaseIsTakenOver () throws Exception
+  public void testClaimExpiredLeaseIsTakenOver () throws Exception
   {
-    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
-    final String sJobKey = _uniqueID ();
-    final String sPeriodKey = "2026-11";
+    final IClaimManager aMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = _uniqueID ();
+    final String sClaimKey = "2026-11";
 
     // Like an instance that stopped during the run
-    final JobClaimResult aClaim = aMgr.tryClaim (sJobKey, sPeriodKey, Duration.ofMillis (1), false);
+    final ClaimResult aClaim = aMgr.tryClaim (sClaimType, sClaimKey, Duration.ofMillis (1), false);
     assertTrue (aClaim.isSuccess ());
     Thread.sleep (50);
 
-    final JobClaimResult aTakeOver = _onOtherConnection ( () -> aMgr.tryClaim (sJobKey,
-                                                                               sPeriodKey,
+    final ClaimResult aTakeOver = _onOtherConnection ( () -> aMgr.tryClaim (sClaimType,
+                                                                               sClaimKey,
                                                                                Duration.ofHours (1),
                                                                                false));
     assertTrue (aTakeOver.isSuccess ());
 
     // The first run must not finish the claim it lost
-    assertFalse (aMgr.markDone (sJobKey, sPeriodKey, aClaim.getClaimToken ()).isSuccess ());
-    assertTrue (aMgr.markDone (sJobKey, sPeriodKey, aTakeOver.getClaimToken ()).isSuccess ());
+    assertFalse (aMgr.markDone (sClaimType, sClaimKey, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.markDone (sClaimType, sClaimKey, aTakeOver.getClaimToken ()).isSuccess ());
   }
 
   @Test
-  public void testJobClaimOnlyOneOfConcurrentRunsWins () throws Exception
+  public void testClaimOnlyOneOfConcurrentRunsWins () throws Exception
   {
-    final IJobClaimManager aMgr = APJdbcMetaManager.getJobClaimMgr ();
-    final String sJobKey = _uniqueID ();
-    final String sPeriodKey = "2026-11";
+    final IClaimManager aMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = _uniqueID ();
+    final String sClaimKey = "2026-11";
     final int nRuns = 8;
 
-    // Like all instances firing the same scheduled job at the same time
+    // Like all instances firing the same scheduled job, or receiving the same document, at the same time
     final ExecutorService aES = Executors.newFixedThreadPool (nRuns);
     try
     {
       final CountDownLatch aStart = new CountDownLatch (1);
-      final ICommonsList <Future <JobClaimResult>> aFutures = new CommonsArrayList <> ();
+      final ICommonsList <Future <ClaimResult>> aFutures = new CommonsArrayList <> ();
       for (int i = 0; i < nRuns; ++i)
         aFutures.add (aES.submit ( () -> {
           aStart.await ();
-          return aMgr.tryClaim (sJobKey, sPeriodKey, Duration.ofHours (1), false);
+          return aMgr.tryClaim (sClaimType, sClaimKey, Duration.ofHours (1), false);
         }));
       aStart.countDown ();
 
       int nWon = 0;
-      for (final Future <JobClaimResult> aFuture : aFutures)
+      for (final Future <ClaimResult> aFuture : aFutures)
       {
-        final JobClaimResult aResult = aFuture.get (30, TimeUnit.SECONDS);
+        final ClaimResult aResult = aFuture.get (30, TimeUnit.SECONDS);
         if (aResult.isSuccess ())
           nWon++;
         else
@@ -2760,5 +2760,31 @@ public final class JdbcManagerIntegrationTest
     {
       aES.shutdownNow ();
     }
+  }
+
+  @Test
+  public void testClaimDeleteAllClaimedBefore ()
+  {
+    final IClaimManager aMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = _uniqueID ();
+    final String sOtherClaimType = _uniqueID ();
+    final Duration aLease = Duration.ofHours (1);
+
+    // Claims in every status are deleted
+    final ClaimResult aDone = aMgr.tryClaim (sClaimType, "sbdh-1", aLease, false);
+    assertTrue (aMgr.markDone (sClaimType, "sbdh-1", aDone.getClaimToken ()).isSuccess ());
+    final ClaimResult aFailed = aMgr.tryClaim (sClaimType, "sbdh-2", aLease, false);
+    assertTrue (aMgr.markFailed (sClaimType, "sbdh-2", aFailed.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.tryClaim (sClaimType, "sbdh-3", aLease, false).isSuccess ());
+    assertTrue (aMgr.tryClaim (sOtherClaimType, "sbdh-1", aLease, false).isSuccess ());
+
+    // Nothing was claimed before that date time
+    assertEquals (0, aMgr.deleteAllClaimedBefore (sClaimType, _now ().minusHours (1)));
+
+    assertEquals (3, aMgr.deleteAllClaimedBefore (sClaimType, _now ().plusMinutes (1)));
+    // The deleted item can be claimed again
+    assertTrue (aMgr.tryClaim (sClaimType, "sbdh-1", aLease, false).isSuccess ());
+    // Claims of other types are untouched
+    assertTrue (aMgr.tryClaim (sOtherClaimType, "sbdh-1", aLease, false).isInProgress ());
   }
 }

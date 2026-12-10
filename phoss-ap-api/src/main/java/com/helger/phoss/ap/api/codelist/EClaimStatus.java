@@ -24,24 +24,24 @@ import com.helger.base.id.IHasID;
 import com.helger.base.lang.EnumHelper;
 
 /**
- * The status of a job claim. A job claim makes sure that a job, that must run only once per period
- * (e.g. the monthly Peppol Reporting), is executed by only one instance of a multi-instance setup.
+ * The status of a claim. A claim makes sure that a piece of work, that must be done only once (e.g.
+ * the monthly Peppol Reporting), is done by only one instance of a multi-instance setup.
  *
  * @author Philip Helger
  * @since 0.15.0
  */
-public enum EJobClaimStatus implements IHasID <String>
+public enum EClaimStatus implements IHasID <String>
 {
-  /** The job was claimed and is currently running - until the lease of the claim expires. */
+  /** The item was claimed and is currently being processed - until the lease of the claim expires. */
   CLAIMED ("claimed"),
-  /** The job finished successfully. */
+  /** The processing of the item finished successfully. */
   DONE ("done"),
-  /** The job finished with an error. It may be claimed again. */
+  /** The processing of the item finished with an error. It may be claimed again. */
   FAILED ("failed");
 
   private final String m_sID;
 
-  EJobClaimStatus (@NonNull @Nonempty final String sID)
+  EClaimStatus (@NonNull @Nonempty final String sID)
   {
     m_sID = sID;
   }
@@ -62,8 +62,8 @@ public enum EJobClaimStatus implements IHasID <String>
    * @return The matching enum constant, or <code>null</code> if not found.
    */
   @Nullable
-  public static EJobClaimStatus getFromIDOrNull (@Nullable final String sID)
+  public static EClaimStatus getFromIDOrNull (@Nullable final String sID)
   {
-    return EnumHelper.getFromIDOrNull (EJobClaimStatus.class, sID);
+    return EnumHelper.getFromIDOrNull (EClaimStatus.class, sID);
   }
 }

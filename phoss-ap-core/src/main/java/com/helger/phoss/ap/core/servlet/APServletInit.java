@@ -61,6 +61,7 @@ import com.helger.phoss.ap.core.StartupRecovery;
 import com.helger.phoss.ap.core.dump.AS4GroupedExchangeDumper;
 import com.helger.phoss.ap.core.dump.AS4IncomingDumperWithMetadata;
 import com.helger.phoss.ap.core.job.ArchivalScheduler;
+import com.helger.phoss.ap.core.job.ClaimCleanupScheduler;
 import com.helger.phoss.ap.core.job.CleanupScheduler;
 import com.helger.phoss.ap.core.job.RetryScheduler;
 import com.helger.phoss.ap.core.phase4.APAS4ManagerFactory;
@@ -355,6 +356,7 @@ public class APServletInit
     RetryScheduler.start ();
     ArchivalScheduler.start ();
     CleanupScheduler.start ();
+    ClaimCleanupScheduler.start ();
 
     s_aStartupDT = APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ();
     LOGGER.info ("phoss AP initialized successfully");
@@ -368,6 +370,7 @@ public class APServletInit
   {
     LOGGER.info ("Shutting down phoss AP");
 
+    ClaimCleanupScheduler.stop ();
     CleanupScheduler.stop ();
     RetryScheduler.stop ();
     ArchivalScheduler.stop ();

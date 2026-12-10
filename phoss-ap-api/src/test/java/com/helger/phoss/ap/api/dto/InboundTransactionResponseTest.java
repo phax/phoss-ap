@@ -73,6 +73,7 @@ public final class InboundTransactionResponseTest
     assertFalse (a.isDuplicateAS4 ());
     assertFalse (a.isDuplicateSBDH ());
     assertNull (a.getMlsResponseCode ());
+    assertNull (a.getMlsOutboundTransactionID ());
   }
 
   @Test
@@ -100,6 +101,7 @@ public final class InboundTransactionResponseTest
     a.setDuplicateAS4 (true);
     a.setDuplicateSBDH (true);
     a.setMlsResponseCode ("AP");
+    a.setMlsOutboundTransactionID ("mls-out-1");
 
     assertEquals ("id1", a.getID ());
     assertEquals ("sender1", a.getSenderID ());
@@ -122,6 +124,7 @@ public final class InboundTransactionResponseTest
     assertTrue (a.isDuplicateAS4 ());
     assertTrue (a.isDuplicateSBDH ());
     assertEquals ("AP", a.getMlsResponseCode ());
+    assertEquals ("mls-out-1", a.getMlsOutboundTransactionID ());
   }
 
   @Test
@@ -147,6 +150,7 @@ public final class InboundTransactionResponseTest
     // Fields that were never set must not be contained
     assertFalse (aJson.containsKey ("receiverID"));
     assertFalse (aJson.containsKey ("errorDetails"));
+    assertFalse (aJson.containsKey ("mlsOutboundTransactionID"));
   }
 
   @Test
@@ -229,6 +233,8 @@ public final class InboundTransactionResponseTest
     assertTrue (aResp.isDuplicateAS4 ());
     assertFalse (aResp.isDuplicateSBDH ());
     assertEquals ("AP", aResp.getMlsResponseCode ());
+    assertEquals ("mls-out-1", aResp.getMlsOutboundTransactionID ());
+    assertEquals ("mls-out-1", aResp.toJson ().getValue ("mlsOutboundTransactionID"));
     assertEquals ("rejected", aResp.getVerificationResult ());
     assertEquals ("[{\"level\":\"error\",\"type\":\"business_rule\",\"description\":\"Nope\"}]",
                   aResp.getVerificationDetails ());
@@ -279,6 +285,7 @@ public final class InboundTransactionResponseTest
     assertNull (aResp.getErrorDetails ());
     assertNull (aResp.getC4CountryCode ());
     assertNull (aResp.getMlsResponseCode ());
+    assertNull (aResp.getMlsOutboundTransactionID ());
     assertNull (aResp.getVerificationResult ());
     assertNull (aResp.getVerificationDetails ());
     assertFalse (aResp.isDuplicateAS4 ());

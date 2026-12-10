@@ -20,16 +20,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import com.helger.peppolid.IDocumentTypeIdentifier;
 import com.helger.peppolid.factory.PeppolIdentifierFactory;
 import com.helger.peppolid.factory.PeppolLaxIdentifierFactory;
+import com.helger.phoss.ap.api.IOutboundTransactionManager;
+import com.helger.phoss.ap.api.codelist.EOutboundStatus;
+import com.helger.phoss.ap.api.codelist.EReportingStatus;
+import com.helger.phoss.ap.api.codelist.ETransactionType;
+import com.helger.phoss.ap.api.dto.OutboundTransactionResponse;
+import com.helger.phoss.ap.api.model.IOutboundTransaction;
+import com.helger.phoss.ap.db.APJdbcMetaManager;
 
 /**
  * Test class for {@link OutboundController}.
@@ -160,5 +174,75 @@ final class OutboundControllerTest
     final ResponseEntity <String> aResponse = OutboundController.validateAS4MessageID ("no-at-sign");
     assertNotNull (aResponse);
     assertEquals (HttpStatus.BAD_REQUEST, aResponse.getStatusCode ());
+  }
+
+  @NonNull
+  private static IOutboundTransaction _mockMlsTx ()
+  {
+    final IOutboundTransaction ret = mock (IOutboundTransaction.class);
+    when (ret.getID ()).thenReturn ("mls-tx-1");
+    when (ret.getSbdhInstanceID ()).thenReturn ("mls-sbdh-1");
+    when (ret.getTransactionType ()).thenReturn (ETransactionType.MLS_RESPONSE);
+    when (ret.getStatus ()).thenReturn (EOutboundStatus.SENT);
+    when (ret.getReportingStatus ()).thenReturn (EReportingStatus.EXCLUDED);
+    return ret;
+  }
+
+  @Test
+  void testGetStatusByID ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      final IOutboundTransaction aTx = _mockMlsTx ();
+      final IOutboundTransactionManager aTxMgr = mock (IOutboundTransactionManager.class);
+      when (aTxMgr.getByID ("mls-tx-1")).thenReturn (aTx);
+      aMockJdbc.when (APJdbcMetaManager::getOutboundTransactionMgr).thenReturn (aTxMgr);
+
+      final ResponseEntity <OutboundTransactionResponse> aResp = new OutboundController ().getStatusByID ("mls-tx-1",
+                                                                                                          false);
+      assertEquals (HttpStatus.OK, aResp.getStatusCode ());
+      assertNotNull (aResp.getBody ());
+      assertEquals ("mls-tx-1", aResp.getBody ().getID ());
+      assertEquals ("mls-sbdh-1", aResp.getBody ().getSbdhInstanceID ());
+      assertEquals ("mls_response", aResp.getBody ().getTransactionType ());
+      assertEquals ("sent", aResp.getBody ().getStatus ());
+
+      // The archive is only searched on request
+      verify (aTxMgr, never ()).getByIDIncludingArchive (any ());
+    }
+  }
+
+  @Test
+  void testGetStatusByIDIncludingArchive ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      final IOutboundTransaction aTx = _mockMlsTx ();
+      final IOutboundTransactionManager aTxMgr = mock (IOutboundTransactionManager.class);
+      when (aTxMgr.getByIDIncludingArchive ("mls-tx-1")).thenReturn (aTx);
+      aMockJdbc.when (APJdbcMetaManager::getOutboundTransactionMgr).thenReturn (aTxMgr);
+
+      final ResponseEntity <OutboundTransactionResponse> aResp = new OutboundController ().getStatusByID ("mls-tx-1",
+                                                                                                          true);
+      assertEquals (HttpStatus.OK, aResp.getStatusCode ());
+      assertNotNull (aResp.getBody ());
+      assertEquals ("mls-tx-1", aResp.getBody ().getID ());
+
+      verify (aTxMgr, never ()).getByID (any ());
+    }
+  }
+
+  @Test
+  void testGetStatusByIDNotFound ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      final IOutboundTransactionManager aTxMgr = mock (IOutboundTransactionManager.class);
+      aMockJdbc.when (APJdbcMetaManager::getOutboundTransactionMgr).thenReturn (aTxMgr);
+
+      final ResponseEntity <OutboundTransactionResponse> aResp = new OutboundController ().getStatusByID ("missing",
+                                                                                                          false);
+      assertEquals (HttpStatus.NOT_FOUND, aResp.getStatusCode ());
+    }
   }
 }

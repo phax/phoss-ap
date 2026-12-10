@@ -221,9 +221,13 @@ public class MlsController
                             "The endpoint returns as soon as the outbound MLS transaction is persisted; the AS4 " +
                             "transmission and its retries happen in the background. " +
                             "Note that with 'mls.type=FAILURE_ONLY' a submitted 'AP' or 'AB' is recorded but not sent - " +
-                            "the response carries the status 'recorded' in that case. Since 0.13.0.")
+                            "the response carries the status 'recorded' in that case. " +
+                            "Since 0.15.0 the response of a created MLS carries 'mlsOutboundTransactionID' and " +
+                            "'mlsSbdhInstanceID', so the MLS can be followed via GET /api/outbound/status/{sbdhInstanceID}. " +
+                            "Since 0.13.0.")
   @ApiResponses ({ @ApiResponse (responseCode = "200",
-                                 description = "MLS created and handed to the outbound sender (status 'sent'), or " +
+                                 description = "MLS created and handed to the outbound sender (status 'sent' - since 0.15.0 " +
+                                               "with the ID and the SBDH Instance Identifier of the outbound MLS transaction), or " +
                                                "recorded only because of the MLS type of the transaction (status 'recorded')"),
                    @ApiResponse (responseCode = "400",
                                  description = "Missing SBDH Instance Identifier, unknown response code, unknown status " +
@@ -418,13 +422,16 @@ public class MlsController
     // The AS4 transmission and its retries happen in the background
     MlsHandler.sendCreatedMlsAsync (aCreationResult);
 
-    return _mlsSendResponse (HttpStatus.OK,
-                             aTx.getID (),
-                             "sent",
-                             "The MLS '" +
-                                     eResponseCode.getID () +
-                                     "' was created as outbound transaction '" +
-                                     aCreationResult.getMlsTxID () +
-                                     "'");
+    final ReportResponse aResponse = new ReportResponse (aTx.getID (),
+                                                         "sent",
+                                                         "The MLS '" +
+                                                                 eResponseCode.getID () +
+                                                                 "' was created as outbound transaction '" +
+                                                                 aCreationResult.getMlsTxID () +
+                                                                 "'");
+    // Allow the caller to follow the MLS until it reaches a final state
+    aResponse.setMlsOutboundTransactionID (aCreationResult.getMlsTxID ());
+    aResponse.setMlsSbdhInstanceID (aCreationResult.mlsTx ().getSbdhInstanceID ());
+    return ResponseEntity.ok (aResponse);
   }
 }

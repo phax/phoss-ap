@@ -1116,6 +1116,53 @@ public class OutboundController
   }
 
   /**
+   * Get the current status of an outbound transaction by its internal transaction ID. This is e.g.
+   * used to follow the MLS of an inbound transaction via its <code>mlsOutboundTransactionID</code>.
+   *
+   * @param sTransactionID
+   *        The internal transaction ID to look up.
+   * @param bIncludeArchive
+   *        When <code>true</code>, the archive table is searched if the transaction is no longer
+   *        present in the active table. Default is <code>false</code> (active table only).
+   * @return The transaction details, or 404 if not found.
+   * @since 0.15.0
+   */
+  @GetMapping ("/status-by-id/{transactionID}")
+  @Operation (summary = "Query outbound transaction status by internal ID",
+              description = "Returns the current status of a specific outbound transaction, identified by the internal " +
+                            "transaction ID assigned by the AP - e.g. the 'mlsOutboundTransactionID' of an inbound " +
+                            "transaction. By default only the active outbound_transaction table is searched. Pass " +
+                            "includeArchive=true to also consider archived transactions. Since 0.15.0.")
+  @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction found"),
+                   @ApiResponse (responseCode = "401",
+                                 description = "Missing or invalid API token",
+                                 content = @Content),
+                   @ApiResponse (responseCode = "404",
+                                 description = "No outbound transaction with the given ID",
+                                 content = @Content) })
+  public ResponseEntity <OutboundTransactionResponse> getStatusByID (@Parameter (description = "Internal transaction ID of the outbound transaction",
+                                                                                 required = true) @PathVariable ("transactionID") final String sTransactionID,
+                                                                     @Parameter (description = "When true, the archive table is consulted if the transaction is not in the active table.") @RequestParam (name = "includeArchive",
+                                                                                                                                                                                                       defaultValue = "false") final boolean bIncludeArchive)
+  {
+    LOGGER.info ("Checking for status of outbound transaction with ID '" +
+                 sTransactionID +
+                 "'" +
+                 (bIncludeArchive ? " (including archive)" : ""));
+
+    final IOutboundTransactionManager aTxMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IOutboundTransaction aTx = bIncludeArchive ? aTxMgr.getByIDIncludingArchive (sTransactionID)
+                                                     : aTxMgr.getByID (sTransactionID);
+    if (aTx == null)
+    {
+      LOGGER.info ("No such transaction");
+      return ResponseEntity.notFound ().build ();
+    }
+
+    return ResponseEntity.ok (OutboundTransactionResponse.fromDomain (aTx));
+  }
+
+  /**
    * Get all outbound transactions that are currently in transmission (not yet completed or
    * permanently failed).
    *

@@ -37,6 +37,17 @@ public class ReportResponse
   @Schema (description = "Human-readable message describing what happened", example = "C4 country code set to 'AT'")
   private String message;
 
+  @Schema (description = "Internal ID of the outbound MLS transaction created by the operation; null if no MLS was created. " +
+                         "Since 0.15.0.",
+           nullable = true)
+  private String mlsOutboundTransactionID;
+
+  @Schema (description = "SBDH Instance Identifier of the outbound MLS transaction created by the operation, usable with " +
+                         "GET /api/outbound/status/{sbdhInstanceID}; null if no MLS was created. Since 0.15.0.",
+           example = "550e8400-e29b-41d4-a716-446655440000",
+           nullable = true)
+  private String mlsSbdhInstanceID;
+
   /**
    * Default constructor for JSON deserialization.
    */
@@ -103,5 +114,45 @@ public class ReportResponse
   public void setMessage (final String sMessage)
   {
     message = sMessage;
+  }
+
+  /**
+   * @return the internal ID of the created outbound MLS transaction, or <code>null</code> if no MLS
+   *         was created
+   * @since 0.15.0
+   */
+  public String getMlsOutboundTransactionID ()
+  {
+    return mlsOutboundTransactionID;
+  }
+
+  /**
+   * @param s
+   *        The internal ID of the created outbound MLS transaction to set.
+   * @since 0.15.0
+   */
+  public void setMlsOutboundTransactionID (final String s)
+  {
+    mlsOutboundTransactionID = s;
+  }
+
+  /**
+   * @return the SBDH Instance Identifier of the created outbound MLS transaction, or
+   *         <code>null</code> if no MLS was created
+   * @since 0.15.0
+   */
+  public String getMlsSbdhInstanceID ()
+  {
+    return mlsSbdhInstanceID;
+  }
+
+  /**
+   * @param s
+   *        The SBDH Instance Identifier of the created outbound MLS transaction to set.
+   * @since 0.15.0
+   */
+  public void setMlsSbdhInstanceID (final String s)
+  {
+    mlsSbdhInstanceID = s;
   }
 }

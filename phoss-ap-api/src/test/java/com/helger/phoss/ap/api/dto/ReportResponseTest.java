@@ -35,6 +35,8 @@ public final class ReportResponseTest
     assertNull (a.getTransactionID ());
     assertNull (a.getStatus ());
     assertNull (a.getMessage ());
+    assertNull (a.getMlsOutboundTransactionID ());
+    assertNull (a.getMlsSbdhInstanceID ());
   }
 
   @Test
@@ -44,6 +46,8 @@ public final class ReportResponseTest
     assertEquals ("tx1", a.getTransactionID ());
     assertEquals ("updated", a.getStatus ());
     assertEquals ("C4 set to DE", a.getMessage ());
+    assertNull (a.getMlsOutboundTransactionID ());
+    assertNull (a.getMlsSbdhInstanceID ());
   }
 
   @Test
@@ -53,8 +57,12 @@ public final class ReportResponseTest
     a.setTransactionID ("tx2");
     a.setStatus ("ok");
     a.setMessage ("done");
+    a.setMlsOutboundTransactionID ("mls-tx");
+    a.setMlsSbdhInstanceID ("mls-sbdh");
     assertEquals ("tx2", a.getTransactionID ());
     assertEquals ("ok", a.getStatus ());
     assertEquals ("done", a.getMessage ());
+    assertEquals ("mls-tx", a.getMlsOutboundTransactionID ());
+    assertEquals ("mls-sbdh", a.getMlsSbdhInstanceID ());
   }
 }

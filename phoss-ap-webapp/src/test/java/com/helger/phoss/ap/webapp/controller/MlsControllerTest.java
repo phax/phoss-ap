@@ -18,6 +18,7 @@ package com.helger.phoss.ap.webapp.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -246,6 +247,7 @@ final class MlsControllerTest
 
       final IOutboundTransaction aMlsTx = mock (IOutboundTransaction.class);
       when (aMlsTx.getID ()).thenReturn ("mls-tx-456");
+      when (aMlsTx.getSbdhInstanceID ()).thenReturn ("mls-sbdh-789");
       final MlsSmpFallback aFallback = new MlsSmpFallback (mock (IParticipantIdentifier.class), SBDH_ID);
       final MlsCreationResult aCreationResult = MlsCreationResult.created (EPeppolMLSResponseCode.ACCEPTANCE,
                                                                            aMlsTx,
@@ -257,6 +259,8 @@ final class MlsControllerTest
       assertNotNull (aResp.getBody ());
       assertEquals ("sent", aResp.getBody ().getStatus ());
       assertEquals ("tx-123", aResp.getBody ().getTransactionID ());
+      assertEquals ("mls-tx-456", aResp.getBody ().getMlsOutboundTransactionID ());
+      assertEquals ("mls-sbdh-789", aResp.getBody ().getMlsSbdhInstanceID ());
 
       // The AS4 transmission happens in the background
       aMockHandler.verify (() -> MlsHandler.sendCreatedMlsAsync (aCreationResult), times (1));
@@ -286,6 +290,8 @@ final class MlsControllerTest
       assertEquals (HttpStatus.OK, aResp.getStatusCode ());
       assertNotNull (aResp.getBody ());
       assertEquals ("recorded", aResp.getBody ().getStatus ());
+      assertNull (aResp.getBody ().getMlsOutboundTransactionID ());
+      assertNull (aResp.getBody ().getMlsSbdhInstanceID ());
 
       aMockHandler.verify (() -> MlsHandler.sendCreatedMlsAsync (any ()), never ());
     }

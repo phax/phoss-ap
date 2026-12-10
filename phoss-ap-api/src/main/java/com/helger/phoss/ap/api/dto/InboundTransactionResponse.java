@@ -119,6 +119,12 @@ public class InboundTransactionResponse
            nullable = true)
   private String mlsResponseCode;
 
+  @Schema (description = "Internal ID of the outbound MLS transaction that answers this document; null if no MLS was " +
+                         "created (yet), or for an MLS that was recorded but not sent. Use " +
+                         "GET /api/outbound/status-by-id/{transactionID} to follow it. Since 0.15.0.",
+           nullable = true)
+  private String mlsOutboundTransactionID;
+
   @Schema (description = "Verdict of the inbound document verification; null if no verification was performed (yet). " +
                          "Independent of the status, so it also survives a forwarding. Since v0.12.0.",
            allowableValues = { "passed", "rejected", "unverified" },
@@ -179,6 +185,7 @@ public class InboundTransactionResponse
     ret.isDuplicateAS4 = aTx.isDuplicateAS4 ();
     ret.isDuplicateSBDH = aTx.isDuplicateSBDH ();
     ret.mlsResponseCode = aTx.getMlsResponseCode () != null ? aTx.getMlsResponseCode ().getID () : null;
+    ret.mlsOutboundTransactionID = aTx.getMlsOutboundTransactionID ();
     ret.verificationResult = aTx.getVerificationResult () != null ? aTx.getVerificationResult ().getID () : null;
     ret.verificationDetails = aTx.getVerificationDetails ();
     ret.closedDT = aTx.getClosedDT () != null ? aTx.getClosedDT ().toString () : null;
@@ -519,6 +526,26 @@ public class InboundTransactionResponse
   }
 
   /**
+   * @return the internal ID of the outbound MLS transaction that answers this document, or
+   *         <code>null</code> if no MLS transaction was created
+   * @since 0.15.0
+   */
+  public String getMlsOutboundTransactionID ()
+  {
+    return mlsOutboundTransactionID;
+  }
+
+  /**
+   * @param s
+   *        The internal ID of the outbound MLS transaction to set.
+   * @since 0.15.0
+   */
+  public void setMlsOutboundTransactionID (final String s)
+  {
+    mlsOutboundTransactionID = s;
+  }
+
+  /**
    * @return the verification verdict, or <code>null</code> if no verification was performed
    * @since v0.12.0
    */
@@ -644,6 +671,8 @@ public class InboundTransactionResponse
     ret.add ("isDuplicateSBDH", isDuplicateSBDH);
     if (mlsResponseCode != null)
       ret.add ("mlsResponseCode", mlsResponseCode);
+    if (mlsOutboundTransactionID != null)
+      ret.add ("mlsOutboundTransactionID", mlsOutboundTransactionID);
     if (verificationResult != null)
       ret.add ("verificationResult", verificationResult);
     if (verificationDetails != null)

@@ -21,8 +21,8 @@ name: phoss-ap
 url: https://github.com/phax/phoss-ap
 landingURL: https://github.com/phax/phoss-ap
 
-softwareVersion: "0.2.2"
-releaseDate: "2026-04-12"
+softwareVersion: "0.15.0"
+releaseDate: "2026-12-11"
 
 platforms:
   - web

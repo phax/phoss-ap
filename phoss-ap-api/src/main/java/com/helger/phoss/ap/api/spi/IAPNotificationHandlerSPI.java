@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.api.spi;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 
@@ -244,6 +245,25 @@ public interface IAPNotificationHandlerSPI
    */
   void onOutboundPermanentSendingFailure (@NonNull IOutboundTransaction aTransaction,
                                           @Nullable String sErrorDetails);
+
+  /**
+   * Called when no MLS was received for a successfully sent outbound business document within
+   * <code>mls.reception.timeout</code> after it was sent. It is called only once per transaction,
+   * also in a multi-instance setup. If the MLS arrives later, it is processed as usual, without a
+   * further notification.
+   * <p>
+   * It is not called for transactions with the MLS type <code>FAILURE_ONLY</code>, because there
+   * no MLS is the regular outcome, and not for transactions with a custom <code>MLS_TO</code>,
+   * because their MLS is not necessarily sent to this AP.
+   * </p>
+   *
+   * @param aTransaction
+   *        The sent outbound transaction, including its custom fields. Never <code>null</code>.
+   * @param aTimeout
+   *        The configured duration within which the MLS was expected. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  void onOutboundMlsMissing (@NonNull IOutboundTransaction aTransaction, @NonNull Duration aTimeout);
 
   /**
    * Called when creating, validating or sending a Peppol Reporting TSR report failed.

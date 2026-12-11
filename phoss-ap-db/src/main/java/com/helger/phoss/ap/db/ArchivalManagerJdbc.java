@@ -35,6 +35,7 @@ import com.helger.db.api.helper.DBValueHelper;
 import com.helger.db.jdbc.callback.ConstantPreparedStatementDataProvider;
 import com.helger.db.jdbc.executor.DBExecutor;
 import com.helger.db.jdbc.executor.DBResultRow;
+import com.helger.phoss.ap.api.CPhossAP;
 import com.helger.phoss.ap.api.IArchivalManager;
 import com.helger.phoss.ap.api.datetime.IAPTimestampManager;
 
@@ -135,6 +136,14 @@ public class ArchivalManagerJdbc extends AbstractAPJdbcManager implements IArchi
                                         new ConstantPreparedStatementDataProvider (sID));
       aExecutor.insertOrUpdateOrDelete ("DELETE FROM " + m_sTableNamePrefix + "outbound_transaction" + " WHERE id=?",
                                         new ConstantPreparedStatementDataProvider (sID));
+
+      // The claim of the missing MLS notification is only needed while the transaction is live
+      aExecutor.insertOrUpdateOrDelete ("DELETE FROM " +
+                                        m_sTableNamePrefix +
+                                        "ap_claim" +
+                                        " WHERE claim_type=? AND claim_key=?",
+                                        new ConstantPreparedStatementDataProvider (CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING,
+                                                                                   sID));
 
       aArchived.set (true);
       LOGGER.info ("Archived outbound transaction '" + sID + "'");

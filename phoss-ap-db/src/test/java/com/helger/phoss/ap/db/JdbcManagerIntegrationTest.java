@@ -33,6 +33,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.ClassRule;
 import org.junit.Test;
 
@@ -52,6 +53,7 @@ import com.helger.peppol.mls.EPeppolMLSResponseCode;
 import com.helger.peppol.sbdh.EPeppolMLSType;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
 import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
+import com.helger.phoss.ap.api.CPhossAP;
 import com.helger.phoss.ap.api.IArchivalManager;
 import com.helger.phoss.ap.api.IInboundForwardingAttemptManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
@@ -140,7 +142,9 @@ public final class JdbcManagerIntegrationTest
 
   // --- OutboundTransactionManager ---
 
-  private static String _createOutboundTx (@NonNull final OffsetDateTime aCreationDT)
+  private static String _createOutboundTx (@NonNull final OffsetDateTime aCreationDT,
+                                           @Nullable final String sMlsTo,
+                                           @Nullable final EPeppolMLSType eMlsType)
   {
     return APJdbcMetaManager.getOutboundTransactionMgr ()
                             .create (ETransactionType.BUSINESS_DOCUMENT,
@@ -155,6 +159,7 @@ public final class JdbcManagerIntegrationTest
                                      "abc123hash012345678901234567890123456789012345678901234567890123",
                                      "DE",
                                      aCreationDT,
+                                     sMlsTo,
                                      null,
                                      null,
                                      null,
@@ -163,9 +168,13 @@ public final class JdbcManagerIntegrationTest
                                      null,
                                      null,
                                      null,
-                                     null,
-                                     null,
+                                     eMlsType,
                                      null);
+  }
+
+  private static String _createOutboundTx (@NonNull final OffsetDateTime aCreationDT)
+  {
+    return _createOutboundTx (aCreationDT, null, null);
   }
 
   private static String _createOutboundTx ()
@@ -867,6 +876,103 @@ public final class JdbcManagerIntegrationTest
     // A sent transaction still waits for its Peppol Reporting, even if the cutoff passed
     aMgr.updateStatusCompleted (sID, EOutboundStatus.SENT);
     assertFalse (aMgr.getAllForArchival (1000, _now ().plusMinutes (1)).containsAny (x -> x.getID ().equals (sID)));
+  }
+
+  @Test
+  public void testOutboundGetAllWaitingForMls ()
+  {
+    final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+
+    final String sDefaultTypeID = _createOutboundTx (_now (), null, null);
+    aMgr.updateStatusCompleted (sDefaultTypeID, EOutboundStatus.SENT);
+    final String sAlwaysSendID = _createOutboundTx (_now (), null, EPeppolMLSType.ALWAYS_SEND);
+    aMgr.updateStatusCompleted (sAlwaysSendID, EOutboundStatus.SENT);
+    // No MLS is the regular outcome
+    final String sFailureOnlyID = _createOutboundTx (_now (), null, EPeppolMLSType.FAILURE_ONLY);
+    aMgr.updateStatusCompleted (sFailureOnlyID, EOutboundStatus.SENT);
+    // The MLS is not necessarily sent to this AP
+    final String sMlsToID = _createOutboundTx (_now (), "iso6523-actorid-upis::0242:000000", null);
+    aMgr.updateStatusCompleted (sMlsToID, EOutboundStatus.SENT);
+    // Not sent yet
+    final String sPendingID = _createOutboundTx (_now (), null, null);
+    // MLS already received
+    final String sReceivedID = _createOutboundTx (_now (), null, null);
+    aMgr.updateStatusCompleted (sReceivedID, EOutboundStatus.SENT);
+    aMgr.updateMlsStatus (sReceivedID, EMlsReceptionStatus.RECEIVED_AP, _now (), _uniqueID (), null);
+
+    ICommonsList <IOutboundTransaction> aList = aMgr.getAllWaitingForMls (null, EPeppolMLSType.ALWAYS_SEND);
+    assertTrue (aList.containsAny (x -> x.getID ().equals (sDefaultTypeID)));
+    assertTrue (aList.containsAny (x -> x.getID ().equals (sAlwaysSendID)));
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sFailureOnlyID)));
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sMlsToID)));
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sPendingID)));
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sReceivedID)));
+
+    // Without an own MLS type the configured default applies
+    aList = aMgr.getAllWaitingForMls (null, EPeppolMLSType.FAILURE_ONLY);
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sDefaultTypeID)));
+    assertTrue (aList.containsAny (x -> x.getID ().equals (sAlwaysSendID)));
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sFailureOnlyID)));
+
+    // Only the ones sent before the provided date time
+    aList = aMgr.getAllWaitingForMls (_now ().minusMinutes (25), EPeppolMLSType.ALWAYS_SEND);
+    assertFalse (aList.containsAny (x -> x.getID ().equals (sDefaultTypeID)));
+    aList = aMgr.getAllWaitingForMls (_now ().plusMinutes (1), EPeppolMLSType.ALWAYS_SEND);
+    assertTrue (aList.containsAny (x -> x.getID ().equals (sDefaultTypeID)));
+  }
+
+  @Test
+  public void testOutboundGetAllForMlsMissingNotification () throws Exception
+  {
+    final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+    final IArchivalManager aArchivalMgr = APJdbcMetaManager.getArchivalMgr ();
+    final String sClaimType = CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING;
+
+    final String sID = _createOutboundTx ();
+    aMgr.updateStatusCompleted (sID, EOutboundStatus.SENT);
+
+    // Not overdue yet
+    assertFalse (aMgr.getAllForMlsMissingNotification (100_000, _now ().minusMinutes (25), EPeppolMLSType.ALWAYS_SEND)
+                     .containsAny (x -> x.getID ().equals (sID)));
+    final OffsetDateTime aMaxCompletedDT = _now ().plusMinutes (1);
+    assertTrue (aMgr.getAllForMlsMissingNotification (100_000, aMaxCompletedDT, EPeppolMLSType.ALWAYS_SEND)
+                    .containsAny (x -> x.getID ().equals (sID)));
+
+    // Being notified
+    final ClaimResult aClaim = aClaimMgr.tryClaim (sClaimType, sID, Duration.ofHours (1), false);
+    assertTrue (aClaim.isSuccess ());
+    assertFalse (aMgr.getAllForMlsMissingNotification (100_000, aMaxCompletedDT, EPeppolMLSType.ALWAYS_SEND)
+                     .containsAny (x -> x.getID ().equals (sID)));
+
+    // A failed notification is retried
+    assertTrue (aClaimMgr.markFailed (sClaimType, sID, aClaim.getClaimToken ()).isSuccess ());
+    assertTrue (aMgr.getAllForMlsMissingNotification (100_000, aMaxCompletedDT, EPeppolMLSType.ALWAYS_SEND)
+                    .containsAny (x -> x.getID ().equals (sID)));
+
+    // An expired lease is taken over
+    final ClaimResult aShortClaim = aClaimMgr.tryClaim (sClaimType, sID, Duration.ofMillis (1), false);
+    assertTrue (aShortClaim.isSuccess ());
+    Thread.sleep (50);
+    assertTrue (aMgr.getAllForMlsMissingNotification (100_000, _now ().plusMinutes (1), EPeppolMLSType.ALWAYS_SEND)
+                    .containsAny (x -> x.getID ().equals (sID)));
+
+    // Notified - never again
+    final ClaimResult aDoneClaim = aClaimMgr.tryClaim (sClaimType, sID, Duration.ofHours (1), false);
+    assertTrue (aDoneClaim.isSuccess ());
+    assertTrue (aClaimMgr.markDone (sClaimType, sID, aDoneClaim.getClaimToken ()).isSuccess ());
+    assertFalse (aMgr.getAllForMlsMissingNotification (100_000, _now ().plusMinutes (1), EPeppolMLSType.ALWAYS_SEND)
+                     .containsAny (x -> x.getID ().equals (sID)));
+    // Still listed as waiting
+    assertTrue (aMgr.getAllWaitingForMls (null, EPeppolMLSType.ALWAYS_SEND).containsAny (x -> x.getID ().equals (sID)));
+    assertTrue (aClaimMgr.tryClaim (sClaimType, sID, Duration.ofHours (1), false).isAlreadyDone ());
+
+    // The archival removes the claim together with the transaction
+    aMgr.updateReportingStatus (sID, EReportingStatus.REPORTED);
+    assertTrue (aArchivalMgr.archiveOutboundTransaction (sID, _now ()).isSuccess ());
+    final ClaimResult aAfterArchival = aClaimMgr.tryClaim (sClaimType, sID, Duration.ofHours (1), false);
+    assertTrue (aAfterArchival.isSuccess ());
+    aClaimMgr.markDone (sClaimType, sID, aAfterArchival.getClaimToken ());
   }
 
   // --- InboundTransactionManager ---

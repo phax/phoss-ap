@@ -20,6 +20,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,6 +61,7 @@ public final class SafeNotificationHandlerTest
     final AtomicInteger m_aInboundForwardingErrorCount = new AtomicInteger (0);
     final AtomicInteger m_aInboundPermanentForwardingFailureCount = new AtomicInteger (0);
     final AtomicInteger m_aOutboundPermanentSendingFailureCount = new AtomicInteger (0);
+    final AtomicInteger m_aOutboundMlsMissingCount = new AtomicInteger (0);
     final AtomicInteger m_aPeppolReportingTSRFailureCount = new AtomicInteger (0);
     final AtomicInteger m_aPeppolReportingEUSRFailureCount = new AtomicInteger (0);
     final AtomicInteger m_aUnexpectedExceptionCount = new AtomicInteger (0);
@@ -143,6 +145,12 @@ public final class SafeNotificationHandlerTest
                                                    @Nullable final String sErrorDetails)
     {
       m_aOutboundPermanentSendingFailureCount.incrementAndGet ();
+    }
+
+    public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction,
+                                      @NonNull final Duration aTimeout)
+    {
+      m_aOutboundMlsMissingCount.incrementAndGet ();
     }
 
     public void onPeppolReportingTSRFailure (@NonNull final YearMonth aYearMonth)
@@ -255,6 +263,12 @@ public final class SafeNotificationHandlerTest
       throw new IllegalStateException ("test-onOutboundPermanentSendingFailure");
     }
 
+    public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction,
+                                      @NonNull final Duration aTimeout)
+    {
+      throw new IllegalStateException ("test-onOutboundMlsMissing");
+    }
+
     public void onPeppolReportingTSRFailure (@NonNull final YearMonth aYearMonth)
     {
       throw new IllegalStateException ("test-onPeppolReportingTSRFailure");
@@ -320,6 +334,9 @@ public final class SafeNotificationHandlerTest
     aSafe.onOutboundPermanentSendingFailure (new MockOutboundTransaction ("tx-5", "sbdh-5"), null);
     assertEquals (1, aInner.m_aOutboundPermanentSendingFailureCount.get ());
 
+    aSafe.onOutboundMlsMissing (new MockOutboundTransaction ("tx-6", "sbdh-6"), Duration.ofMinutes (25));
+    assertEquals (1, aInner.m_aOutboundMlsMissingCount.get ());
+
     aSafe.onPeppolReportingTSRFailure (YearMonth.of (2026, 1));
     assertEquals (1, aInner.m_aPeppolReportingTSRFailureCount.get ());
 
@@ -356,6 +373,7 @@ public final class SafeNotificationHandlerTest
     aSafe.onInboundForwardingError ("tx-3", true);
     aSafe.onInboundPermanentForwardingFailure ("tx-4", "sbdh-4", null);
     aSafe.onOutboundPermanentSendingFailure (new MockOutboundTransaction ("tx-5", "sbdh-5"), "details");
+    aSafe.onOutboundMlsMissing (new MockOutboundTransaction ("tx-6", "sbdh-6"), Duration.ofMinutes (25));
     aSafe.onPeppolReportingTSRFailure (YearMonth.of (2026, 3));
     aSafe.onPeppolReportingEUSRFailure (YearMonth.of (2026, 3));
     aSafe.onUnexpectedException ("ctx", "msg", new Exception ("inner"));

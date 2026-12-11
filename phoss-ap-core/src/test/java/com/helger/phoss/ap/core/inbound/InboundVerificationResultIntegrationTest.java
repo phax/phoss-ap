@@ -65,6 +65,7 @@ import com.helger.peppol.servicedomain.EPeppolNetwork;
 import com.helger.peppolid.factory.PeppolIdentifierFactory;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
 import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
+import com.helger.phoss.ap.api.CPhossAP;
 import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
@@ -93,6 +94,7 @@ import com.helger.phoss.ap.api.model.VerificationOutcome;
 import com.helger.phoss.ap.api.model.VerifierResult;
 import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.phoss.ap.core.APCoreMetaManager;
+import com.helger.phoss.ap.core.job.RetryScheduler;
 import com.helger.phoss.ap.core.mls.MlsCreationResult;
 import com.helger.phoss.ap.core.mls.MlsHandler;
 import com.helger.phoss.ap.core.reporting.APPeppolReportingHelper;
@@ -198,7 +200,7 @@ public final class InboundVerificationResultIntegrationTest
   }
 
   @NonNull
-  private static IOutboundTransaction _createOutboundTx ()
+  private static IOutboundTransaction _createOutboundTx (@Nullable final EPeppolMLSType eMlsType)
   {
     final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
     final String sTxID = aMgr.newTransactionBuilder ()
@@ -214,11 +216,18 @@ public final class InboundVerificationResultIntegrationTest
                              .documentHash ("abc123hash012345678901234567890123456789012345678901234567890123")
                              .c1CountryCode ("DE")
                              .creationDT (APBasicMetaManager.getTimestampMgr ().getCurrentDateTimeUTC ())
+                             .mlsType (eMlsType)
                              .create ();
     assertNotNull (sTxID);
     final IOutboundTransaction aTx = aMgr.getByID (sTxID);
     assertNotNull (aTx);
     return aTx;
+  }
+
+  @NonNull
+  private static IOutboundTransaction _createOutboundTx ()
+  {
+    return _createOutboundTx (null);
   }
 
   @NonNull
@@ -1238,5 +1247,55 @@ public final class InboundVerificationResultIntegrationTest
     final IInboundTransaction aTx = APJdbcMetaManager.getInboundTransactionMgr ().getBySbdhInstanceID (sSbdhInstanceID);
     assertNotNull (aTx);
     assertTrue (aTx.isDuplicateSBDH ());
+  }
+
+  private static void _assertNotNotified (@NonNull final IClaimManager aClaimMgr,
+                                          @NonNull final String sClaimType,
+                                          @NonNull final String sTxID)
+  {
+    final ClaimResult aClaim = aClaimMgr.tryClaim (sClaimType, sTxID, Duration.ofMinutes (1), false);
+    assertTrue (aClaim.isSuccess ());
+    // Give it back, so that the check can still notify
+    assertTrue (aClaimMgr.markFailed (sClaimType, sTxID, aClaim.getClaimToken ()).isSuccess ());
+  }
+
+  @Test
+  public void testMissingMlsReceptionIsNotifiedOnce () throws Exception
+  {
+    final IOutboundTransactionManager aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+    final String sClaimType = CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING;
+
+    final IOutboundTransaction aTx = _createOutboundTx ();
+    assertTrue (aOutboundMgr.updateStatusCompleted (aTx.getID (), EOutboundStatus.SENT).isSuccess ());
+    // No MLS is the regular outcome
+    final IOutboundTransaction aFailureOnlyTx = _createOutboundTx (EPeppolMLSType.FAILURE_ONLY);
+    assertTrue (aOutboundMgr.updateStatusCompleted (aFailureOnlyTx.getID (), EOutboundStatus.SENT).isSuccess ());
+    // The MLS was received in time
+    final IOutboundTransaction aReceivedTx = _createOutboundTx ();
+    assertTrue (aOutboundMgr.updateStatusCompleted (aReceivedTx.getID (), EOutboundStatus.SENT).isSuccess ());
+    assertTrue (aOutboundMgr.updateMlsStatus (aReceivedTx.getID (),
+                                              EMlsReceptionStatus.RECEIVED_AP,
+                                              _now (),
+                                              "test-" + UUID.randomUUID (),
+                                              null)
+                            .isSuccess ());
+
+    // Not overdue with the default timeout - nothing is notified
+    RetryScheduler.notifyMissingMlsReception (10_000);
+    _assertNotNotified (aClaimMgr, sClaimType, aTx.getID ());
+
+    _overrideConfig (APConfigurationProperties.MLS_RECEPTION_TIMEOUT, "1ms");
+    Thread.sleep (50);
+    RetryScheduler.notifyMissingMlsReception (10_000);
+
+    // The claim is only finished after the notification handlers were called
+    assertTrue (aClaimMgr.tryClaim (sClaimType, aTx.getID (), Duration.ofMinutes (1), false).isAlreadyDone ());
+    _assertNotNotified (aClaimMgr, sClaimType, aFailureOnlyTx.getID ());
+    _assertNotNotified (aClaimMgr, sClaimType, aReceivedTx.getID ());
+
+    // Never notified again
+    assertFalse (aOutboundMgr.getAllForMlsMissingNotification (10_000, _now (), EPeppolMLSType.ALWAYS_SEND)
+                             .containsAny (x -> x.getID ().equals (aTx.getID ())));
   }
 }

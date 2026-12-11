@@ -353,6 +353,54 @@ public interface IOutboundTransactionManager
   ICommonsList <IOutboundTransaction> getAllInTransmission ();
 
   /**
+   * Get all successfully sent outbound business documents that are still waiting for their MLS,
+   * ordered by the date time they were sent. Not contained are
+   * <ul>
+   * <li>transactions with the MLS type {@link EPeppolMLSType#FAILURE_ONLY}, because C3 only sends
+   * an MLS for a rejection, so no MLS is the regular outcome, and</li>
+   * <li>transactions with a custom <code>MLS_TO</code>, because their MLS is sent to that receiver
+   * and not necessarily to this AP.</li>
+   * </ul>
+   *
+   * @param aMaxCompletedDT
+   *        If not <code>null</code>, only transactions sent before this date time are returned. If
+   *        <code>null</code>, all waiting transactions are returned.
+   * @param eDefaultMlsType
+   *        The MLS type that applies to the transactions without an own MLS type - the configured
+   *        default at sending time. May not be <code>null</code>.
+   * @return The list of transactions. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  @ReturnsMutableCopy
+  ICommonsList <IOutboundTransaction> getAllWaitingForMls (@Nullable OffsetDateTime aMaxCompletedDT,
+                                                           @NonNull EPeppolMLSType eDefaultMlsType);
+
+  /**
+   * Get the sent outbound business documents waiting for their MLS (see
+   * {@link #getAllWaitingForMls(OffsetDateTime, EPeppolMLSType)}) that were sent before the
+   * provided date time and that were not yet notified as missing their MLS. A transaction counts as
+   * notified if there is a claim of the type {@link CPhossAP#CLAIM_TYPE_OUTBOUND_MLS_MISSING} that
+   * is either done or has an active lease. The transactions are not locked - claim each one before
+   * notifying.
+   *
+   * @param nBatchSize
+   *        Maximum number of transactions to return. Must be &gt; 0.
+   * @param aMaxCompletedDT
+   *        Only transactions sent before this date time are returned. May not be <code>null</code>.
+   * @param eDefaultMlsType
+   *        The MLS type that applies to the transactions without an own MLS type - the configured
+   *        default at sending time. May not be <code>null</code>.
+   * @return The list of transactions, oldest first. Never <code>null</code>.
+   * @since 0.15.0
+   */
+  @NonNull
+  @ReturnsMutableCopy
+  ICommonsList <IOutboundTransaction> getAllForMlsMissingNotification (@Nonnegative int nBatchSize,
+                                                                       @NonNull OffsetDateTime aMaxCompletedDT,
+                                                                       @NonNull EPeppolMLSType eDefaultMlsType);
+
+  /**
    * Get failed and recovering outbound transactions eligible for retry. They are not locked - claim
    * each one with {@link #claimForRetry(String)} before processing it.
    *

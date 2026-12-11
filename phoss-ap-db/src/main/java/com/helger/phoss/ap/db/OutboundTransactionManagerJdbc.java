@@ -36,7 +36,9 @@ import com.helger.db.jdbc.callback.ConstantPreparedStatementDataProvider;
 import com.helger.db.jdbc.executor.DBExecutor;
 import com.helger.db.jdbc.executor.DBResultRow;
 import com.helger.peppol.sbdh.EPeppolMLSType;
+import com.helger.phoss.ap.api.CPhossAP;
 import com.helger.phoss.ap.api.IOutboundTransactionManager;
+import com.helger.phoss.ap.api.codelist.EClaimStatus;
 import com.helger.phoss.ap.api.codelist.EMlsReceptionStatus;
 import com.helger.phoss.ap.api.codelist.EOutboundStatus;
 import com.helger.phoss.ap.api.codelist.EReportingStatus;
@@ -65,6 +67,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
                                      " closed_dt, closed_note";
 
   private final String m_sTableName;
+  private final String m_sClaimTableName;
 
   /**
    * Constructor.
@@ -79,6 +82,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
   {
     super (aTimestampMgr);
     m_sTableName = sTableNamePrefix + "outbound_transaction";
+    m_sClaimTableName = sTableNamePrefix + "ap_claim";
   }
 
   /**
@@ -517,6 +521,106 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
                                                                                                                  EOutboundStatus.SENDING.getID (),
                                                                                                                  EOutboundStatus.FAILED.getID (),
                                                                                                                  EOutboundStatus.RECOVERING.getID ()));
+    final ICommonsList <IOutboundTransaction> ret = new CommonsArrayList <> ();
+    if (aRows != null)
+      for (final DBResultRow aRow : aRows)
+        ret.add (new OutboundTransactionRow (aRow));
+    return ret;
+  }
+
+  /**
+   * Get the SQL condition for sent business documents still waiting for their MLS. See
+   * {@link #getAllWaitingForMls(OffsetDateTime, EPeppolMLSType)} for the details.
+   *
+   * @param aMaxCompletedDT
+   *        If not <code>null</code>, only transactions sent before this date time match.
+   * @param eDefaultMlsType
+   *        The MLS type of the transactions without an own MLS type. May not be <code>null</code>.
+   * @param aParams
+   *        The parameters to which the values of the placeholders of the condition are appended.
+   *        May not be <code>null</code>.
+   * @return The SQL condition without a leading <code>AND</code>. Never <code>null</code>.
+   */
+  @NonNull
+  private static String _getWaitingForMlsCondition (@Nullable final OffsetDateTime aMaxCompletedDT,
+                                                    @NonNull final EPeppolMLSType eDefaultMlsType,
+                                                    @NonNull final ConstantPreparedStatementDataProvider aParams)
+  {
+    aParams.addValue (ETransactionType.BUSINESS_DOCUMENT.getID ())
+           .addValue (EOutboundStatus.SENT.getID ())
+           .addValue (EMlsReceptionStatus.PENDING.getID ())
+           .addValue (EPeppolMLSType.FAILURE_ONLY.getID ());
+    // A transaction without an own MLS type was sent with the configured default
+    String ret = "transaction_type=? AND status=? AND mls_status=? AND mls_to IS NULL AND " +
+                 (eDefaultMlsType == EPeppolMLSType.FAILURE_ONLY ? "mls_type IS NOT NULL AND mls_type<>?"
+                                                                 : "(mls_type IS NULL OR mls_type<>?)");
+    if (aMaxCompletedDT != null)
+    {
+      aParams.addValue (DBValueHelper.toTimestamp (aMaxCompletedDT));
+      ret += " AND completed_dt < ?";
+    }
+    return ret;
+  }
+
+  /** {@inheritDoc} */
+  @NonNull
+  @ReturnsMutableCopy
+  public ICommonsList <IOutboundTransaction> getAllWaitingForMls (@Nullable final OffsetDateTime aMaxCompletedDT,
+                                                                  @NonNull final EPeppolMLSType eDefaultMlsType)
+  {
+    ValueEnforcer.notNull (eDefaultMlsType, "DefaultMlsType");
+
+    final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider ();
+    final String sCondition = _getWaitingForMlsCondition (aMaxCompletedDT, eDefaultMlsType, aParams);
+    final ICommonsList <DBResultRow> aRows = newExecutor ().queryAll ("SELECT " +
+                                                                      COLS +
+                                                                      " FROM " +
+                                                                      m_sTableName +
+                                                                      " WHERE " +
+                                                                      sCondition +
+                                                                      " ORDER BY completed_dt",
+                                                                      aParams);
+    final ICommonsList <IOutboundTransaction> ret = new CommonsArrayList <> ();
+    if (aRows != null)
+      for (final DBResultRow aRow : aRows)
+        ret.add (new OutboundTransactionRow (aRow));
+    return ret;
+  }
+
+  /** {@inheritDoc} */
+  @NonNull
+  @ReturnsMutableCopy
+  public ICommonsList <IOutboundTransaction> getAllForMlsMissingNotification (@Nonnegative final int nBatchSize,
+                                                                              @NonNull final OffsetDateTime aMaxCompletedDT,
+                                                                              @NonNull final EPeppolMLSType eDefaultMlsType)
+  {
+    ValueEnforcer.isGT0 (nBatchSize, "BatchSize");
+    ValueEnforcer.notNull (aMaxCompletedDT, "MaxCompletedDT");
+    ValueEnforcer.notNull (eDefaultMlsType, "DefaultMlsType");
+
+    final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider ();
+    final String sCondition = _getWaitingForMlsCondition (aMaxCompletedDT, eDefaultMlsType, aParams);
+    // Skip the transactions that were already notified or are being notified right now - a failed
+    // claim or one with an expired lease is taken over
+    aParams.addValue (CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING)
+           .addValue (EClaimStatus.DONE.getID ())
+           .addValue (EClaimStatus.CLAIMED.getID ())
+           .addValue (DBValueHelper.toTimestamp (now ()));
+    final ICommonsList <DBResultRow> aRows = newExecutor ().queryAll ("SELECT " +
+                                                                      COLS +
+                                                                      " FROM " +
+                                                                      m_sTableName +
+                                                                      " WHERE " +
+                                                                      sCondition +
+                                                                      " AND NOT EXISTS (SELECT 1 FROM " +
+                                                                      m_sClaimTableName +
+                                                                      " c WHERE c.claim_type=? AND c.claim_key=" +
+                                                                      m_sTableName +
+                                                                      ".id AND (c.status=? OR (c.status=? AND c.lease_end_dt>?)))" +
+                                                                      " ORDER BY completed_dt" +
+                                                                      " LIMIT " +
+                                                                      nBatchSize,
+                                                                      aParams);
     final ICommonsList <IOutboundTransaction> ret = new CommonsArrayList <> ();
     if (aRows != null)
       for (final DBResultRow aRow : aRows)

@@ -938,6 +938,32 @@ public final class APCoreConfig
   }
 
   /**
+   * @return The duration after the successful sending of an outbound business document, within
+   *         which its MLS is expected. If it was not received by then, the notification handlers
+   *         are informed once. {@link Duration#ZERO} if the check is disabled. Never
+   *         <code>null</code> and never negative.
+   * @since 0.15.0
+   */
+  @NonNull
+  public static Duration getMlsReceptionTimeout ()
+  {
+    final Duration ret = _getDuration (APConfigurationProperties.MLS_RECEPTION_TIMEOUT,
+                                       APConfigurationProperties.MLS_RECEPTION_TIMEOUT_DEFAULT);
+    if (!ret.isNegative ())
+      return ret;
+
+    if (WARNED_INVALID_VALUES.add (APConfigurationProperties.MLS_RECEPTION_TIMEOUT))
+      LOGGER.warn ("The configuration key '" +
+                   APConfigurationProperties.MLS_RECEPTION_TIMEOUT +
+                   "' has the negative value '" +
+                   ret +
+                   "' - falling back to '" +
+                   APConfigurationProperties.MLS_RECEPTION_TIMEOUT_DEFAULT +
+                   "'");
+    return APConfigurationProperties.MLS_RECEPTION_TIMEOUT_DEFAULT;
+  }
+
+  /**
    * @return The configured trigger of the positive MLS of a successfully forwarded document.
    *         Defaults to {@link EMlsSendingTrigger#AUTO}. Never <code>null</code>.
    * @since 0.13.0

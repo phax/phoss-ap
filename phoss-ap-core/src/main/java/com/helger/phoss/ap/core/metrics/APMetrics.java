@@ -107,6 +107,10 @@ public final class APMetrics
   public static final ITelemetryCounter OUTBOUND_MLS_SPECIAL_TO_NOT_REACHABLE = TelemetryMetrics.counter (CPhossAPOtel.METRIC_OUTBOUND_MLS_SPECIAL_TO_NOT_REACHABLE,
                                                                                                           "Outbound MLS messages whose custom MLS_TO receiver was not reachable, triggering fallback to the default SPID",
                                                                                                           "{message}");
+  /** @since 0.15.0 */
+  public static final ITelemetryCounter OUTBOUND_MLS_MISSING = TelemetryMetrics.counter (CPhossAPOtel.METRIC_OUTBOUND_MLS_MISSING,
+                                                                                         "Sent outbound documents without an MLS received within the configured timeout",
+                                                                                         "{transaction}");
 
   // === Reporting ===
 

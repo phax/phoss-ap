@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.sentry;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.Map;
@@ -144,6 +145,20 @@ public class APNotificationHandlerSentry implements IAPNotificationHandlerSPI
                         aTransaction.getSbdhInstanceID (),
                         "errorDetails",
                         sErrorDetails));
+  }
+
+  /** {@inheritDoc} */
+  public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction, @NonNull final Duration aTimeout)
+  {
+    _logWarn ("onOutboundMlsMissing",
+              _params ("transactionID",
+                       aTransaction.getID (),
+                       "sbdhInstanceID",
+                       aTransaction.getSbdhInstanceID (),
+                       "receiverID",
+                       aTransaction.getReceiverID (),
+                       "timeout",
+                       aTimeout.toString ()));
   }
 
   /** {@inheritDoc} */

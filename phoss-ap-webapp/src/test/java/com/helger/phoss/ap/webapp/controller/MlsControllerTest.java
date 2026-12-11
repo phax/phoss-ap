@@ -20,12 +20,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -38,13 +44,22 @@ import com.helger.peppol.sbdh.EPeppolMLSType;
 import com.helger.peppolid.IParticipantIdentifier;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
 import com.helger.peppolid.peppol.process.EPredefinedProcessIdentifier;
+import com.helger.collection.commons.CommonsArrayList;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
+import com.helger.phoss.ap.api.IOutboundTransactionManager;
+import com.helger.phoss.ap.api.codelist.EMlsReceptionStatus;
+import com.helger.phoss.ap.api.codelist.EOutboundStatus;
+import com.helger.phoss.ap.api.codelist.EReportingStatus;
+import com.helger.phoss.ap.api.codelist.ETransactionType;
+import com.helger.phoss.ap.api.datetime.IAPTimestampManager;
 import com.helger.phoss.ap.api.codelist.EInboundStatus;
 import com.helger.phoss.ap.api.dto.MlsSendIssue;
 import com.helger.phoss.ap.api.dto.MlsSendRequest;
+import com.helger.phoss.ap.api.dto.OutboundTransactionResponse;
 import com.helger.phoss.ap.api.dto.ReportResponse;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
+import com.helger.phoss.ap.basic.APBasicMetaManager;
 import com.helger.phoss.ap.core.APCoreConfig;
 import com.helger.phoss.ap.core.mls.MlsCreationResult;
 import com.helger.phoss.ap.core.mls.MlsHandler;
@@ -80,6 +95,74 @@ final class MlsControllerTest
     when (ret.getMlsType ()).thenReturn (EPeppolMLSType.ALWAYS_SEND);
     when (ret.getStatus ()).thenReturn (EInboundStatus.FORWARDED);
     return ret;
+  }
+
+  private static IOutboundTransaction _sentOutboundTx ()
+  {
+    final IOutboundTransaction ret = mock (IOutboundTransaction.class);
+    when (ret.getID ()).thenReturn ("out-123");
+    when (ret.getSbdhInstanceID ()).thenReturn (SBDH_ID);
+    when (ret.getTransactionType ()).thenReturn (ETransactionType.BUSINESS_DOCUMENT);
+    when (ret.getStatus ()).thenReturn (EOutboundStatus.SENT);
+    when (ret.getReportingStatus ()).thenReturn (EReportingStatus.PENDING);
+    when (ret.getMlsStatus ()).thenReturn (EMlsReceptionStatus.PENDING);
+    return ret;
+  }
+
+  @Test
+  void testGetMissingOutboundMls ()
+  {
+    try (final MockedStatic <APCoreConfig> aMockConfig = mockStatic (APCoreConfig.class);
+         final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      aMockConfig.when (APCoreConfig::getMlsType).thenReturn (EPeppolMLSType.FAILURE_ONLY);
+
+      final IOutboundTransactionManager aTxMgr = mock (IOutboundTransactionManager.class);
+      aMockJdbc.when (APJdbcMetaManager::getOutboundTransactionMgr).thenReturn (aTxMgr);
+      // Created outside of the stubbing of the manager - Mockito does not allow nested stubbing
+      final IOutboundTransaction aTx = _sentOutboundTx ();
+      when (aTxMgr.getAllWaitingForMls (isNull (), eq (EPeppolMLSType.FAILURE_ONLY))).thenReturn (new CommonsArrayList <> (aTx));
+
+      // Without "overdue" all waiting transactions are returned, independent of the timeout
+      final ResponseEntity <List <OutboundTransactionResponse>> aResp = m_aController.getMissingOutboundMls (false);
+      assertEquals (HttpStatus.OK, aResp.getStatusCode ());
+      assertNotNull (aResp.getBody ());
+      assertEquals (1, aResp.getBody ().size ());
+      assertEquals ("out-123", aResp.getBody ().get (0).getID ());
+      assertEquals (EMlsReceptionStatus.PENDING.getID (), aResp.getBody ().get (0).getMlsStatus ());
+    }
+  }
+
+  @Test
+  void testGetMissingOutboundMlsOverdue ()
+  {
+    final OffsetDateTime aNow = OffsetDateTime.of (2026, 12, 11, 10, 0, 0, 0, ZoneOffset.UTC);
+    try (final MockedStatic <APCoreConfig> aMockConfig = mockStatic (APCoreConfig.class);
+         final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class);
+         final MockedStatic <APBasicMetaManager> aMockBasic = mockStatic (APBasicMetaManager.class))
+    {
+      aMockConfig.when (APCoreConfig::getMlsType).thenReturn (EPeppolMLSType.ALWAYS_SEND);
+      aMockConfig.when (APCoreConfig::getMlsReceptionTimeout).thenReturn (Duration.ofMinutes (25));
+
+      final IAPTimestampManager aTimestampMgr = mock (IAPTimestampManager.class);
+      when (aTimestampMgr.getCurrentDateTimeUTC ()).thenReturn (aNow);
+      aMockBasic.when (APBasicMetaManager::getTimestampMgr).thenReturn (aTimestampMgr);
+
+      final IOutboundTransactionManager aTxMgr = mock (IOutboundTransactionManager.class);
+      aMockJdbc.when (APJdbcMetaManager::getOutboundTransactionMgr).thenReturn (aTxMgr);
+      when (aTxMgr.getAllWaitingForMls (any (), any ())).thenReturn (new CommonsArrayList <> ());
+
+      final ResponseEntity <List <OutboundTransactionResponse>> aResp = m_aController.getMissingOutboundMls (true);
+      assertEquals (HttpStatus.OK, aResp.getStatusCode ());
+      assertNotNull (aResp.getBody ());
+      assertEquals (0, aResp.getBody ().size ());
+      verify (aTxMgr).getAllWaitingForMls (aNow.minusMinutes (25), EPeppolMLSType.ALWAYS_SEND);
+
+      // With the check disabled, "overdue" has no effect
+      aMockConfig.when (APCoreConfig::getMlsReceptionTimeout).thenReturn (Duration.ZERO);
+      m_aController.getMissingOutboundMls (true);
+      verify (aTxMgr).getAllWaitingForMls (null, EPeppolMLSType.ALWAYS_SEND);
+    }
   }
 
   @Test

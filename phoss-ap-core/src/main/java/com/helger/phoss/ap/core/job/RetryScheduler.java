@@ -25,13 +25,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.helger.annotation.Nonnegative;
+import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.timing.StopWatch;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.peppol.mls.EPeppolMLSResponseCode;
 import com.helger.peppol.sbdh.EPeppolMLSType;
+import com.helger.phoss.ap.api.CPhossAP;
+import com.helger.phoss.ap.api.IClaimManager;
 import com.helger.phoss.ap.api.codelist.EInboundStatus;
 import com.helger.phoss.ap.api.codelist.EMlsSendingTrigger;
 import com.helger.phoss.ap.api.model.IInboundTransaction;
+import com.helger.phoss.ap.api.model.ClaimResult;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
 import com.helger.phoss.ap.api.model.MlsOutcome;
 import com.helger.phoss.ap.api.otel.CPhossAPOtel;
@@ -54,6 +58,9 @@ import com.helger.phoss.ap.db.APJdbcMetaManager;
 public final class RetryScheduler
 {
   private static final Logger LOGGER = LoggerFactory.getLogger (RetryScheduler.class);
+
+  // The lease of the claim to notify about a missing MLS - the notification itself is quick
+  private static final Duration MLS_MISSING_CLAIM_LEASE = Duration.ofMinutes (5);
 
   private static Timer s_aTimer;
 
@@ -503,14 +510,127 @@ public final class RetryScheduler
   }
 
   /**
+   * Inform the notification handlers once about every sent outbound business document for which no
+   * MLS was received within {@code mls.reception.timeout}. The timeout is measured from the
+   * completion of the sending. A claim per transaction makes sure that only one instance of a
+   * multi-instance setup notifies, and only once.
+   *
+   * @param nBatchSize
+   *        The maximum number of transactions to notify about per cycle. Must be &gt; 0.
+   * @since 0.15.0
+   */
+  @VisibleForTesting
+  public static void notifyMissingMlsReception (@Nonnegative final int nBatchSize)
+  {
+    final Duration aTimeout = APCoreConfig.getMlsReceptionTimeout ();
+    if (aTimeout.isZero ())
+      return;
+
+    final var aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
+    final IClaimManager aClaimMgr = APJdbcMetaManager.getClaimMgr ();
+    int nProcessed = 0;
+
+    // Note: deliberately no "onRetrySchedulerCycle" callback - nothing is retried here
+    try (final ITelemetrySpan aSpan = Telemetry.startSpan (CPhossAPOtel.SPAN_SCHEDULER_CYCLE,
+                                                           ETelemetrySpanKind.INTERNAL)
+                                               .setAttribute (CPhossAPOtel.ATTR_SCHEDULER_NAME, "mls-missing")
+                                               .setAttribute (CPhossAPOtel.ATTR_IS_OUTBOUND, true))
+    {
+      try
+      {
+        final OffsetDateTime aMaxCompletedDT = APBasicMetaManager.getTimestampMgr ()
+                                                                 .getCurrentDateTimeUTC ()
+                                                                 .minus (aTimeout);
+        final ICommonsList <IOutboundTransaction> aTransactions = aOutboundMgr.getAllForMlsMissingNotification (nBatchSize,
+                                                                                                                aMaxCompletedDT,
+                                                                                                                APCoreConfig.getMlsType ());
+        if (aTransactions.isNotEmpty ())
+        {
+          LOGGER.info ("Found " +
+                       aTransactions.size () +
+                       " sent outbound transactions without an MLS received within " +
+                       aTimeout);
+
+          for (final IOutboundTransaction aTx : aTransactions)
+          {
+            final ClaimResult aClaim = aClaimMgr.tryClaim (CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING,
+                                                           aTx.getID (),
+                                                           MLS_MISSING_CLAIM_LEASE,
+                                                           false);
+            if (!aClaim.isSuccess ())
+            {
+              // Another instance notifies or already notified
+              if (LOGGER.isDebugEnabled ())
+                LOGGER.debug ("Skipping the missing MLS notification of outbound transaction '" +
+                              aTx.getID () +
+                              "' because of the claim result " +
+                              aClaim);
+              continue;
+            }
+
+            nProcessed++;
+            try
+            {
+              LOGGER.warn ("No MLS was received within " +
+                           aTimeout +
+                           " for the sent outbound transaction '" +
+                           aTx.getID () +
+                           "' with SBDH ID '" +
+                           aTx.getSbdhInstanceID () +
+                           "'");
+
+              for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+                aHandler.onOutboundMlsMissing (aTx, aTimeout);
+
+              aClaimMgr.markDone (CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING, aTx.getID (), aClaim.getClaimToken ());
+            }
+            catch (final Exception ex)
+            {
+              aClaimMgr.markFailed (CPhossAP.CLAIM_TYPE_OUTBOUND_MLS_MISSING, aTx.getID (), aClaim.getClaimToken ());
+
+              LOGGER.error ("Error notifying the missing MLS of outbound transaction '" + aTx.getID () + "'", ex);
+
+              for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+                aHandler.onUnexpectedException ("RetryScheduler.notifyMissingMlsReception",
+                                                "Error notifying the missing MLS of outbound transaction '" +
+                                                                                            aTx.getID () +
+                                                                                            "'",
+                                                ex);
+            }
+          }
+        }
+        else
+        {
+          if (LOGGER.isDebugEnabled ())
+            LOGGER.debug ("Found no sent outbound transactions with an overdue MLS");
+        }
+      }
+      catch (final Exception ex)
+      {
+        LOGGER.error ("Internal error in missing MLS cycle", ex);
+        aSpan.recordException (ex).setStatusError (ex.getMessage ());
+
+        for (final var aHandler : APCoreMetaManager.getAllNotificationHandlers ())
+          aHandler.onUnexpectedException ("RetryScheduler.notifyMissingMlsReception",
+                                          "Internal error in missing MLS cycle",
+                                          ex);
+      }
+      finally
+      {
+        aSpan.setAttribute (CPhossAPOtel.ATTR_SCHEDULER_ITEMS, nProcessed);
+      }
+    }
+  }
+
+  /**
    * Start the retry scheduler. It periodically checks for outbound and inbound transactions that
    * are eligible for retry and processes them.
    * <p>
    * The retry scheduler is deliberately not configurable to be disabled: it also runs the stale
-   * transaction recovery, the receive recovery, the re-verification of deferred documents and the
-   * MLS watchdog, and the atomic claims make it safe on every instance of a multi-instance
-   * deployment. An instance without it would leave its own interrupted transactions unrecovered
-   * and gain nothing.
+   * transaction recovery, the receive recovery, the re-verification of deferred documents, the
+   * MLS watchdog and the check for missing MLS of sent documents, and the atomic claims make it
+   * safe on every instance of a multi-instance deployment. An instance without it would leave its
+   * own interrupted transactions unrecovered and gain nothing.
    * </p>
    */
   public static void start ()
@@ -534,6 +654,7 @@ public final class RetryScheduler
         _resumeReceiveRecovering (nBatchSize);
         _retryDeferredVerification (nBatchSize);
         _sendMlsAfterApiTimeout (nBatchSize);
+        notifyMissingMlsReception (nBatchSize);
       }
     }, nIntervalMs, nIntervalMs);
   }

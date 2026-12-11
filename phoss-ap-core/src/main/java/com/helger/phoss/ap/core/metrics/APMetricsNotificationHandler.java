@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.core.metrics;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 
@@ -85,6 +86,11 @@ public class APMetricsNotificationHandler implements IAPNotificationHandlerSPI
                                                  @Nullable final String sErrorDetails)
   {
     APMetrics.OUTBOUND_SENDING_PERMANENT_FAILURES.add (1, _baseTxAttrs (aTransaction.getID (), aTransaction.getSbdhInstanceID ()));
+  }
+
+  public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction, @NonNull final Duration aTimeout)
+  {
+    APMetrics.OUTBOUND_MLS_MISSING.add (1, _baseTxAttrs (aTransaction.getID (), aTransaction.getSbdhInstanceID ()));
   }
 
   public void onInboundReceiverNotServiced (@NonNull final String sSenderID,

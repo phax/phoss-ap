@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.core.notification;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 
@@ -229,6 +230,19 @@ public final class SafeNotificationHandler implements IAPNotificationHandlerSPI
     catch (final Exception ex)
     {
       LOGGER.error ("Internal error invoking onPermanentSendingFailure on " + m_aHdl, ex);
+    }
+  }
+
+  /** {@inheritDoc} */
+  public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction, @NonNull final Duration aTimeout)
+  {
+    try
+    {
+      m_aHdl.onOutboundMlsMissing (aTransaction, aTimeout);
+    }
+    catch (final Exception ex)
+    {
+      LOGGER.error ("Internal error invoking onOutboundMlsMissing on " + m_aHdl, ex);
     }
   }
 

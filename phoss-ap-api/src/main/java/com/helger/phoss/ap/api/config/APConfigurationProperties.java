@@ -504,6 +504,16 @@ public final class APConfigurationProperties
   public static final String MLS_SENDING_RETRY_MAX_DURATION = "mls.sending.retry-max-duration";
   /** @since 0.15.0 */
   public static final Duration MLS_SENDING_RETRY_MAX_DURATION_DEFAULT = Duration.ofHours (24);
+  /**
+   * If no MLS was received for a sent outbound business document within this duration after it was
+   * sent, the notification handlers are informed once. The default is the 25 minutes of the MLS-2
+   * SLA of the Peppol Network Policy. A value of zero disables the check.
+   *
+   * @since 0.15.0
+   */
+  public static final String MLS_RECEPTION_TIMEOUT = "mls.reception.timeout";
+  /** @since 0.15.0 */
+  public static final Duration MLS_RECEPTION_TIMEOUT_DEFAULT = Duration.ofMinutes (25);
 
   // Reporting
   public static final String PEPPOL_REPORTING_SCHEDULE_ENABLED = "peppol.reporting.schedule.enabled";

@@ -16,6 +16,7 @@
  */
 package com.helger.phoss.ap.extension.demo;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 
@@ -221,6 +222,20 @@ public final class DemoNotificationHandlerSPI implements IAPNotificationHandlerS
                  aTransaction.getCustom1 () +
                  ", errorDetails=" +
                  sErrorDetails);
+  }
+
+  /** {@inheritDoc} */
+  public void onOutboundMlsMissing (@NonNull final IOutboundTransaction aTransaction, @NonNull final Duration aTimeout)
+  {
+    LOGGER.info (PREFIX +
+                 "onOutboundMlsMissing: transactionID=" +
+                 aTransaction.getID () +
+                 ", sbdhInstanceID=" +
+                 aTransaction.getSbdhInstanceID () +
+                 ", custom1=" +
+                 aTransaction.getCustom1 () +
+                 ", timeout=" +
+                 aTimeout);
   }
 
   /** {@inheritDoc} */

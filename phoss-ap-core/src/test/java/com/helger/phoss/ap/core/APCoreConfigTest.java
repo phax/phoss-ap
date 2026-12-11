@@ -123,6 +123,40 @@ public final class APCoreConfigTest
   }
 
   @Test
+  public void testMlsReceptionTimeout ()
+  {
+    final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();
+    final String sOldValue = System.getProperty (APConfigurationProperties.MLS_RECEPTION_TIMEOUT);
+
+    try
+    {
+      // Default
+      System.clearProperty (APConfigurationProperties.MLS_RECEPTION_TIMEOUT);
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ofMinutes (25), APCoreConfig.getMlsReceptionTimeout ());
+
+      System.setProperty (APConfigurationProperties.MLS_RECEPTION_TIMEOUT, "1h");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ofHours (1), APCoreConfig.getMlsReceptionTimeout ());
+
+      // Disabled
+      System.setProperty (APConfigurationProperties.MLS_RECEPTION_TIMEOUT, "0s");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (Duration.ZERO, APCoreConfig.getMlsReceptionTimeout ());
+
+      // Negative falls back to the default
+      System.setProperty (APConfigurationProperties.MLS_RECEPTION_TIMEOUT, "-5m");
+      APConfigProvider.setConfig (new ConfigWithFallback (ConfigFactory.createDefaultValueProvider ()));
+      assertEquals (APConfigurationProperties.MLS_RECEPTION_TIMEOUT_DEFAULT, APCoreConfig.getMlsReceptionTimeout ());
+    }
+    finally
+    {
+      _restore (APConfigurationProperties.MLS_RECEPTION_TIMEOUT, sOldValue);
+      APConfigProvider.setConfig (aOldConfig);
+    }
+  }
+
+  @Test
   public void testCircuitBreakerDeferMaxDuration ()
   {
     final IConfigWithFallback aOldConfig = APConfigProvider.getConfig ();

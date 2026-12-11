@@ -40,6 +40,16 @@ public final class CPhossAP
   /** The default locale used for display messages and error formatting. */
   public static final Locale DEFAULT_LOCALE = Locale.UK;
 
+  /**
+   * The claim type of the notification about a missing MLS of a sent outbound business document.
+   * The claim key is the ID of the outbound transaction. A claim of this type makes sure that only
+   * one instance notifies, and only once. It is deleted together with the archival of the outbound
+   * transaction.
+   *
+   * @since 0.15.0
+   */
+  public static final String CLAIM_TYPE_OUTBOUND_MLS_MISSING = "outbound-mls-missing";
+
   private CPhossAP ()
   {}
 

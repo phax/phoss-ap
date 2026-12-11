@@ -66,43 +66,43 @@ public final class PhormClientHolderTest
   @Test
   public void testClientIsReused ()
   {
-    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1);
+    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1, false);
     assertEquals (URL1, aClient.getBaseURL ());
     // The connection pool is only worth something if the same client is handed out again
-    assertSame (aClient, PhormClientHolder.getClient (URL1, TOKEN1));
+    assertSame (aClient, PhormClientHolder.getClient (URL1, TOKEN1, false));
   }
 
   @Test
   public void testChangedConfigurationRebuildsTheClient ()
   {
-    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1);
+    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1, false);
 
     // A changed URL must not be masked by the cached client
-    final PhormClient aOtherURL = PhormClientHolder.getClient (URL2, TOKEN1);
+    final PhormClient aOtherURL = PhormClientHolder.getClient (URL2, TOKEN1, false);
     assertNotSame (aClient, aOtherURL);
     assertEquals (URL2, aOtherURL.getBaseURL ());
 
     // ... and neither must a changed token, even though it is not visible on the client
-    assertNotSame (aOtherURL, PhormClientHolder.getClient (URL2, TOKEN2));
+    assertNotSame (aOtherURL, PhormClientHolder.getClient (URL2, TOKEN2, false));
   }
 
   @Test
   public void testShutdownIsRepeatable ()
   {
-    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1);
+    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1, false);
 
     // The verifier is registered as an inbound and as an outbound SPI, so close() arrives twice
     PhormClientHolder.shutdown ();
     PhormClientHolder.shutdown ();
 
     // The next caller gets a working client again
-    assertNotSame (aClient, PhormClientHolder.getClient (URL1, TOKEN1));
+    assertNotSame (aClient, PhormClientHolder.getClient (URL1, TOKEN1, false));
   }
 
   @Test
   public void testHttpClientSettingsDefaults ()
   {
-    final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ()));
+    final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ()), false);
     assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT_DEFAULT),
                   aHCS.getConnectTimeout ());
     assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT),
@@ -120,7 +120,7 @@ public final class PhormClientHolderTest
                                                                                                  "verification.phorm.http.timeout.connectionrequest",
                                                                                                  "3s",
                                                                                                  "verification.phorm.http.retry.count",
-                                                                                                 "2")));
+                                                                                                 "2")), false);
     assertEquals (Timeout.of (Duration.ofSeconds (7)), aHCS.getConnectTimeout ());
     assertEquals (Timeout.of (Duration.ofMinutes (5)), aHCS.getResponseTimeout ());
     assertEquals (Timeout.of (Duration.ofSeconds (3)), aHCS.getConnectionRequestTimeout ());
@@ -132,7 +132,7 @@ public final class PhormClientHolderTest
   {
     // The general "http.*" keys (except the proxy) do not apply to phorm
     final HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ("http.timeout.response",
-                                                                                                 "1s")));
+                                                                                                 "1s")), false);
     assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT),
                   aHCS.getResponseTimeout ());
   }
@@ -140,20 +140,57 @@ public final class PhormClientHolderTest
   @Test
   public void testChangedConfigRebuildsTheClient ()
   {
-    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1);
+    final PhormClient aClient = PhormClientHolder.getClient (URL1, TOKEN1, false);
 
     final IConfigWithFallback aOldConfig = APConfigProvider.setConfig (_config (Map.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE,
                                                                                         "5m")));
     try
     {
       // A changed configuration must not be masked by the cached client
-      final PhormClient aOther = PhormClientHolder.getClient (URL1, TOKEN1);
+      final PhormClient aOther = PhormClientHolder.getClient (URL1, TOKEN1, false);
       assertNotSame (aClient, aOther);
-      assertSame (aOther, PhormClientHolder.getClient (URL1, TOKEN1));
+      assertSame (aOther, PhormClientHolder.getClient (URL1, TOKEN1, false));
     }
     finally
     {
       APConfigProvider.setConfig (aOldConfig);
     }
+  }
+
+  @Test
+  public void testInboundHasOwnClient ()
+  {
+    final PhormClient aOutbound = PhormClientHolder.getClient (URL1, TOKEN1, false);
+    final PhormClient aInbound = PhormClientHolder.getClient (URL1, TOKEN1, true);
+    assertNotSame (aOutbound, aInbound);
+    assertSame (aInbound, PhormClientHolder.getClient (URL1, TOKEN1, true));
+    assertSame (aOutbound, PhormClientHolder.getClient (URL1, TOKEN1, false));
+  }
+
+  @Test
+  public void testHttpClientSettingsInbound ()
+  {
+    // The inbound default is shorter, because C2 waits for the AS4 receipt meanwhile
+    HttpClientSettings aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of ()), true);
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE_DEFAULT),
+                  aHCS.getResponseTimeout ());
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT_DEFAULT),
+                  aHCS.getConnectTimeout ());
+
+    // The general response timeout does not apply to inbound documents
+    aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE,
+                                                                        "5m",
+                                                                        APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT,
+                                                                        "7s")),
+                                                       true);
+    assertEquals (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE_DEFAULT),
+                  aHCS.getResponseTimeout ());
+    // ... but all other keys do
+    assertEquals (Timeout.of (Duration.ofSeconds (7)), aHCS.getConnectTimeout ());
+
+    aHCS = PhormClientHolder.createHttpClientSettings (_config (Map.of (APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE,
+                                                                        "20s")),
+                                                       true);
+    assertEquals (Timeout.of (Duration.ofSeconds (20)), aHCS.getResponseTimeout ());
   }
 }

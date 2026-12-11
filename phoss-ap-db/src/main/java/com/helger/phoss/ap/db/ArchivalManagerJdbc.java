@@ -90,13 +90,18 @@ public class ArchivalManagerJdbc extends AbstractAPJdbcManager implements IArchi
 
   /** {@inheritDoc} */
   @NonNull
-  public ESuccess archiveOutboundTransaction (@Nonempty final String sID, @NonNull final OffsetDateTime aFailedCutoffDT)
+  public ESuccess archiveOutboundTransaction (@Nonempty final String sID,
+                                              @NonNull final OffsetDateTime aFailedCutoffDT,
+                                              @NonNull final OffsetDateTime aMlsPendingCutoffDT)
   {
     ValueEnforcer.notEmpty (sID, "ID");
     ValueEnforcer.notNull (aFailedCutoffDT, "FailedCutoffDT");
+    ValueEnforcer.notNull (aMlsPendingCutoffDT, "MlsPendingCutoffDT");
 
     final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider (sID);
-    final String sArchivalCondition = OutboundTransactionManagerJdbc.getArchivalCondition (aFailedCutoffDT, aParams);
+    final String sArchivalCondition = OutboundTransactionManagerJdbc.getArchivalCondition (aFailedCutoffDT,
+                                                                                           aMlsPendingCutoffDT,
+                                                                                           aParams);
 
     final DBExecutor aExecutor = newExecutor ();
     final MutableBoolean aArchived = new MutableBoolean (false);

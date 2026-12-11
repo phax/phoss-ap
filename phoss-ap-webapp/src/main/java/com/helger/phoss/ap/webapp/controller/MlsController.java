@@ -115,6 +115,10 @@ public class MlsController
   /**
    * Get all sent outbound business documents for which no MLS was received yet. This is the
    * counterpart of {@link #getMissingMls()} for the sending side.
+   * <p>
+   * The result is not limited, so it contains all waiting transactions of the live table. A limit
+   * or paging may be added in a future version.
+   * </p>
    *
    * @param bOverdue
    *        <code>true</code> to only return the transactions that were sent longer than

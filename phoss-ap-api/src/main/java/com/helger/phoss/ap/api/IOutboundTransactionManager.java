@@ -361,6 +361,10 @@ public interface IOutboundTransactionManager
    * <li>transactions with a custom <code>MLS_TO</code>, because their MLS is sent to that receiver
    * and not necessarily to this AP.</li>
    * </ul>
+   * <p>
+   * The result is not limited, so it contains all waiting transactions of the live table. A limit
+   * or paging may be added in a future version.
+   * </p>
    *
    * @param aMaxCompletedDT
    *        If not <code>null</code>, only transactions sent before this date time are returned. If
@@ -432,20 +436,26 @@ public interface IOutboundTransactionManager
    * Get completed outbound transactions eligible for archival. These are successfully sent
    * transactions whose Peppol Reporting is done, and failed transactions (see
    * {@link EOutboundStatus#isFailedFinalState()}) that were either closed or completed before the
-   * provided cutoff.
+   * provided cutoff. A sent transaction that is still waiting for its MLS is only eligible once it
+   * was sent before the MLS pending cutoff, so that a late MLS can still be correlated and a missing
+   * MLS can still be notified.
    *
    * @param nBatchSize
    *        Maximum number of transactions to return.
    * @param aFailedCutoffDT
    *        Failed transactions completed before this date time are archived even if they were not
    *        closed. Never <code>null</code>.
+   * @param aMlsPendingCutoffDT
+   *        Sent transactions still waiting for their MLS are only archived if they were sent before
+   *        this date time. Never <code>null</code>.
    * @return The list of transactions. Never <code>null</code>.
-   * @since 0.15.0 - the cutoff parameter
+   * @since 0.15.0 - the cutoff parameters
    */
   @NonNull
   @ReturnsMutableCopy
   ICommonsList <IOutboundTransaction> getAllForArchival (@Nonnegative int nBatchSize,
-                                                         @NonNull OffsetDateTime aFailedCutoffDT);
+                                                         @NonNull OffsetDateTime aFailedCutoffDT,
+                                                         @NonNull OffsetDateTime aMlsPendingCutoffDT);
 
   /**
    * Get historical transactions with pagination.

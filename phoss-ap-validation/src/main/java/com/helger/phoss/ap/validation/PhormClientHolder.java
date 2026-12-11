@@ -16,6 +16,8 @@
  */
 package com.helger.phoss.ap.validation;
 
+import java.time.Duration;
+
 import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
@@ -42,11 +44,13 @@ import com.helger.phoss.ap.basic.APBasicMetaManager;
  * new TLS connection for every single verification - which is what the hand written predecessor of
  * the verifier did.
  * <p>
- * The client is created lazily on the first call and rebuilt whenever the configured phorm URL or
+ * Inbound and outbound verification use separate clients, because the inbound verification runs
+ * before the AS4 receipt is returned and therefore has a shorter response timeout (since 0.15.0).
+ * A client is created lazily on the first call and rebuilt whenever the configured phorm URL or
  * token or the configuration object itself changes, so that a configuration change cannot be
  * masked by a cached client. The HTTP client settings are taken from the configuration when the
- * client is created - see {@link #createHttpClientSettings(IConfigWithFallback)}.
- * {@link #shutdown()} closes the pool; it is reached from
+ * client is created - see {@link #createHttpClientSettings(IConfigWithFallback, boolean)}.
+ * {@link #shutdown()} closes the pools; it is reached from
  * {@link com.helger.phoss.ap.core.APCoreMetaManager#shutdown()} through
  * {@link PhormDocumentVerifier#close()}, because the verifier SPI itself has no lifecycle.
  *
@@ -56,22 +60,46 @@ import com.helger.phoss.ap.basic.APBasicMetaManager;
 @ThreadSafe
 final class PhormClientHolder
 {
+  /**
+   * The state of one shared client. Inbound and outbound verification use separate clients,
+   * because they have different response timeouts.
+   */
+  private static final class ClientSlot
+  {
+    private final boolean m_bInbound;
+    @GuardedBy ("RW_LOCK")
+    private PhormClient m_aClient;
+    @GuardedBy ("RW_LOCK")
+    private String m_sBaseURL;
+    @GuardedBy ("RW_LOCK")
+    private String m_sToken;
+    @GuardedBy ("RW_LOCK")
+    private IConfigWithFallback m_aConfig;
+
+    ClientSlot (final boolean bInbound)
+    {
+      m_bInbound = bInbound;
+    }
+
+    @NonNull
+    String getDisplayName ()
+    {
+      return m_bInbound ? "inbound" : "outbound";
+    }
+  }
+
   private static final Logger LOGGER = LoggerFactory.getLogger (PhormClientHolder.class);
 
   private static final SimpleReadWriteLock RW_LOCK = new SimpleReadWriteLock ();
-  @GuardedBy ("RW_LOCK")
-  private static PhormClient s_aClient;
-  @GuardedBy ("RW_LOCK")
-  private static String s_sBaseURL;
-  @GuardedBy ("RW_LOCK")
-  private static String s_sToken;
-  @GuardedBy ("RW_LOCK")
-  private static IConfigWithFallback s_aConfig;
+  private static final ClientSlot INBOUND = new ClientSlot (true);
+  private static final ClientSlot OUTBOUND = new ClientSlot (false);
 
   private PhormClientHolder ()
   {}
 
   /**
+   * @param aSlot
+   *        The client slot to check. May not be <code>null</code>.
    * @param sBaseURL
    *        The requested base URL. May not be <code>null</code>.
    * @param sToken
@@ -81,34 +109,47 @@ final class PhormClientHolder
    * @return <code>true</code> if a client is present and was built for exactly that configuration.
    */
   @GuardedBy ("RW_LOCK")
-  private static boolean _isUsable (@NonNull final String sBaseURL,
+  private static boolean _isUsable (@NonNull final ClientSlot aSlot,
+                                    @NonNull final String sBaseURL,
                                     @NonNull final String sToken,
                                     @NonNull final IConfigWithFallback aConfig)
   {
-    return s_aClient != null && sBaseURL.equals (s_sBaseURL) && sToken.equals (s_sToken) && aConfig == s_aConfig;
+    return aSlot.m_aClient != null &&
+           sBaseURL.equals (aSlot.m_sBaseURL) &&
+           sToken.equals (aSlot.m_sToken) &&
+           aConfig == aSlot.m_aConfig;
   }
 
   /**
-   * Close and forget the current client, if any. Must be called with the write lock held.
+   * Close and forget the client of the provided slot, if any. Must be called with the write lock
+   * held.
+   *
+   * @param aSlot
+   *        The client slot to close. May not be <code>null</code>.
    */
   @GuardedBy ("RW_LOCK")
-  private static void _closeClient ()
+  private static void _closeClient (@NonNull final ClientSlot aSlot)
   {
-    if (s_aClient != null)
+    if (aSlot.m_aClient != null)
     {
       try
       {
-        s_aClient.close ();
-        LOGGER.info ("Closed the shared phorm client of '" + s_sBaseURL + "'");
+        aSlot.m_aClient.close ();
+        LOGGER.info ("Closed the shared " + aSlot.getDisplayName () + " phorm client of '" + aSlot.m_sBaseURL + "'");
       }
       catch (final Exception ex)
       {
-        LOGGER.error ("Failed to close the shared phorm client of '" + s_sBaseURL + "'", ex);
+        LOGGER.error ("Failed to close the shared " +
+                      aSlot.getDisplayName () +
+                      " phorm client of '" +
+                      aSlot.m_sBaseURL +
+                      "'",
+                      ex);
       }
-      s_aClient = null;
-      s_sBaseURL = null;
-      s_sToken = null;
-      s_aConfig = null;
+      aSlot.m_aClient = null;
+      aSlot.m_sBaseURL = null;
+      aSlot.m_sToken = null;
+      aSlot.m_aConfig = null;
     }
   }
 
@@ -117,15 +158,21 @@ final class PhormClientHolder
    * phorm specific defaults, the general proxy configuration (<code>http.proxy.*</code>) is
    * applied, and finally all ph-httpclient configuration keys with the prefix
    * {@link APConfigurationProperties#VERIFICATION_PHORM_HTTP_CONFIG_PREFIX} are applied on top, e.g.
-   * <code>verification.phorm.http.timeout.response</code>.
+   * <code>verification.phorm.http.timeout.response</code>. For inbound documents the response
+   * timeout is {@link APConfigurationProperties#VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE}
+   * instead, because the inbound verification runs before the AS4 receipt is returned.
    *
    * @param aConfig
    *        The configuration to read from. May not be <code>null</code>.
+   * @param bInbound
+   *        <code>true</code> for the verification of inbound documents, <code>false</code> for
+   *        outbound documents.
    * @return A new HTTP client settings object. Never <code>null</code>.
    */
   @NonNull
   @VisibleForTesting
-  static HttpClientSettings createHttpClientSettings (@NonNull final IConfigWithFallback aConfig)
+  static HttpClientSettings createHttpClientSettings (@NonNull final IConfigWithFallback aConfig,
+                                                      final boolean bInbound)
   {
     final HttpClientSettings aHCS = new HttpClientSettings ();
     aHCS.setConnectTimeout (Timeout.of (APConfigurationProperties.VERIFICATION_PHORM_HTTP_TIMEOUT_CONNECT_DEFAULT));
@@ -135,6 +182,17 @@ final class PhormClientHolder
     HttpClientSettingsConfig.assignConfigValues (aHCS,
                                                  aConfig,
                                                  APConfigurationProperties.VERIFICATION_PHORM_HTTP_CONFIG_PREFIX);
+    if (bInbound)
+    {
+      // C2 waits for the AS4 receipt meanwhile
+      final Duration aInboundTimeout = aConfig.getAsConfigDuration (APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE,
+                                                                    sErr -> LOGGER.warn ("Failed to parse configuration key '" +
+                                                                                         APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE +
+                                                                                         "' as duration: " +
+                                                                                         sErr));
+      aHCS.setResponseTimeout (Timeout.of (aInboundTimeout != null ? aInboundTimeout
+                                                                   : APConfigurationProperties.VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE_DEFAULT));
+    }
     return aHCS;
   }
 
@@ -160,50 +218,61 @@ final class PhormClientHolder
    *        The configured phorm base URL. May neither be <code>null</code> nor empty.
    * @param sToken
    *        The configured phorm API token. May neither be <code>null</code> nor empty.
+   * @param bInbound
+   *        <code>true</code> for the verification of inbound documents, <code>false</code> for
+   *        outbound documents. Since 0.15.0.
    * @return The shared client. Never <code>null</code>. It must not be closed by the caller.
    */
   @NonNull
-  static PhormClient getClient (@NonNull @Nonempty final String sBaseURL, @NonNull @Nonempty final String sToken)
+  static PhormClient getClient (@NonNull @Nonempty final String sBaseURL,
+                                @NonNull @Nonempty final String sToken,
+                                final boolean bInbound)
   {
     ValueEnforcer.notEmpty (sBaseURL, "BaseURL");
     ValueEnforcer.notEmpty (sToken, "Token");
 
+    final ClientSlot aSlot = bInbound ? INBOUND : OUTBOUND;
     final IConfigWithFallback aConfig = APConfigProvider.getConfig ();
 
     // The common case - the configuration is unchanged and a client is present
-    final PhormClient aExisting = RW_LOCK.readLockedGet (() -> _isUsable (sBaseURL, sToken, aConfig) ? s_aClient
-                                                                                                      : null);
+    final PhormClient aExisting = RW_LOCK.readLockedGet ( () -> _isUsable (aSlot, sBaseURL, sToken, aConfig) ? aSlot.m_aClient
+                                                                                                             : null);
     if (aExisting != null)
       return aExisting;
 
-    return RW_LOCK.writeLockedGet (() -> {
+    return RW_LOCK.writeLockedGet ( () -> {
       // Another thread may have created a matching client in the meantime
-      if (_isUsable (sBaseURL, sToken, aConfig))
-        return s_aClient;
+      if (_isUsable (aSlot, sBaseURL, sToken, aConfig))
+        return aSlot.m_aClient;
 
       // A changed URL, token or configuration invalidates the pooled connections as well
-      _closeClient ();
-      final HttpClientSettings aHCS = createHttpClientSettings (aConfig);
-      s_aClient = _createClient (sBaseURL, sToken, aHCS);
-      s_sBaseURL = sBaseURL;
-      s_sToken = sToken;
-      s_aConfig = aConfig;
-      LOGGER.info ("Created the shared phorm client for '" +
+      _closeClient (aSlot);
+      final HttpClientSettings aHCS = createHttpClientSettings (aConfig, bInbound);
+      aSlot.m_aClient = _createClient (sBaseURL, sToken, aHCS);
+      aSlot.m_sBaseURL = sBaseURL;
+      aSlot.m_sToken = sToken;
+      aSlot.m_aConfig = aConfig;
+      LOGGER.info ("Created the shared " +
+                   aSlot.getDisplayName () +
+                   " phorm client for '" +
                    sBaseURL +
                    "' with connect timeout " +
                    aHCS.getConnectTimeout () +
                    " and response timeout " +
                    aHCS.getResponseTimeout ());
-      return s_aClient;
+      return aSlot.m_aClient;
     });
   }
 
   /**
-   * Close the shared HTTP connection pool. Afterwards a new client is created on the next
-   * {@link #getClient(String, String)}, so this is safe to call more than once.
+   * Close the shared HTTP connection pools. Afterwards new clients are created on the next
+   * {@link #getClient(String, String, boolean)}, so this is safe to call more than once.
    */
   static void shutdown ()
   {
-    RW_LOCK.writeLocked (PhormClientHolder::_closeClient);
+    RW_LOCK.writeLocked ( () -> {
+      _closeClient (INBOUND);
+      _closeClient (OUTBOUND);
+    });
   }
 }

@@ -34,23 +34,30 @@ public interface IArchivalManager
   /**
    * Archive the provided outbound transaction. This includes the main transaction as well as all
    * attempts. The transaction is only archived, if it still fulfils the criteria of
-   * {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime)} - it may have
-   * changed since it was selected.
+   * {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime, OffsetDateTime)} - it
+   * may have changed since it was selected.
    *
    * @param sID
    *        The outbound transaction to archive. May not be <code>null</code>.
    * @param aFailedCutoffDT
    *        Failed transactions completed before this date time are archived even if they were not
    *        closed. Must be the same value that was used for
-   *        {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime)}. May not be
-   *        <code>null</code>.
+   *        {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime, OffsetDateTime)}.
+   *        May not be <code>null</code>.
+   * @param aMlsPendingCutoffDT
+   *        Sent transactions still waiting for their MLS are only archived if they were sent before
+   *        this date time. Must be the same value that was used for
+   *        {@link IOutboundTransactionManager#getAllForArchival(int, OffsetDateTime, OffsetDateTime)}.
+   *        May not be <code>null</code>.
    * @return {@link ESuccess#SUCCESS} if this call archived the transaction,
    *         {@link ESuccess#FAILURE} if it is already archived, no longer eligible for archival or
    *         locked by a concurrent transaction.
-   * @since 0.15.0 - the cutoff parameter
+   * @since 0.15.0 - the cutoff parameters
    */
   @NonNull
-  ESuccess archiveOutboundTransaction (@NonNull String sID, @NonNull OffsetDateTime aFailedCutoffDT);
+  ESuccess archiveOutboundTransaction (@NonNull String sID,
+                                       @NonNull OffsetDateTime aFailedCutoffDT,
+                                       @NonNull OffsetDateTime aMlsPendingCutoffDT);
 
   /**
    * Archive the provided inbound transaction. This includes the main transaction as well as all

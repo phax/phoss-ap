@@ -471,7 +471,8 @@ public class PhormDocumentVerifier implements IInboundDocumentVerifierSPI, IOutb
 
   @NonNull
   private static PhormCallResult _callPhorm (@NonNull @Nonempty final String sDocumentPath,
-                                             @NonNull final IDocumentTypeIdentifier aDocTypeID)
+                                             @NonNull final IDocumentTypeIdentifier aDocTypeID,
+                                             final boolean bInbound)
   {
     final IDocumentPayloadManager aDocPayloadMgr = APBasicMetaManager.getDocPayloadMgr ();
     final IConfig aConfig = APConfigProvider.getConfig ();
@@ -517,7 +518,7 @@ public class PhormDocumentVerifier implements IInboundDocumentVerifierSPI, IOutb
 
     try
     {
-      final PhormClient aClient = PhormClientHolder.getClient (sPhormBaseURL, sPhormToken);
+      final PhormClient aClient = PhormClientHolder.getClient (sPhormBaseURL, sPhormToken, bInbound);
       final PhormValidationResult aResult = _invoke (aClient, aRequest, aDocPayloadMgr, sDocumentPath);
 
       // A response that carries no convertible result at all - e.g. because phorm reported an
@@ -587,7 +588,7 @@ public class PhormDocumentVerifier implements IInboundDocumentVerifierSPI, IOutb
                                                     @NonNull final IDocumentTypeIdentifier aDocTypeID,
                                                     @NonNull final IProcessIdentifier aProcessID)
   {
-    final PhormCallResult aCall = _callPhorm (sDocumentPath, aDocTypeID);
+    final PhormCallResult aCall = _callPhorm (sDocumentPath, aDocTypeID, true);
     return switch (aCall.state ())
     {
       case SKIPPED -> VerificationOutcome.passed ();
@@ -607,7 +608,7 @@ public class PhormDocumentVerifier implements IInboundDocumentVerifierSPI, IOutb
                                                      @NonNull final IDocumentTypeIdentifier aDocTypeID,
                                                      @NonNull final IProcessIdentifier aProcessID)
   {
-    final PhormCallResult aCall = _callPhorm (sDocumentPath, aDocTypeID);
+    final PhormCallResult aCall = _callPhorm (sDocumentPath, aDocTypeID, false);
     return switch (aCall.state ())
     {
       case SKIPPED -> VerificationOutcome.passed ();

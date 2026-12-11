@@ -481,6 +481,18 @@ public final class APConfigurationProperties
                                                                         "http.timeout.response";
   /** @since 0.15.0 */
   public static final Duration VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE_DEFAULT = Duration.ofMinutes (2);
+  /**
+   * The response (read) timeout for the calls to the phorm Validation Service that verify an
+   * inbound document. It replaces {@link #VERIFICATION_PHORM_HTTP_TIMEOUT_RESPONSE} for inbound
+   * documents, because the inbound verification runs before the AS4 receipt is returned: a longer
+   * wait makes C2 run into its own timeout and send the document again.
+   *
+   * @since 0.15.0
+   */
+  public static final String VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE = VERIFICATION_PHORM_HTTP_CONFIG_PREFIX +
+                                                                                "inbound.http.timeout.response";
+  /** @since 0.15.0 */
+  public static final Duration VERIFICATION_PHORM_INBOUND_HTTP_TIMEOUT_RESPONSE_DEFAULT = Duration.ofSeconds (45);
 
   // MLS
   public static final String MLS_SENDING_ENABLED = "mls.sending.enabled";

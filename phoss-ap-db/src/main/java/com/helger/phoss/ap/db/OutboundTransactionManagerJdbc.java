@@ -87,10 +87,12 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
 
   /**
    * Get the SQL condition that an outbound transaction must fulfil to be archived. It is shared by
-   * {@link #getAllForArchival(int, OffsetDateTime)} and the archival itself, so that the archival
-   * re-checks exactly the criteria of the candidate selection.
+   * {@link #getAllForArchival(int, OffsetDateTime, OffsetDateTime)} and the archival itself, so
+   * that the archival re-checks exactly the criteria of the candidate selection.
    * <p>
-   * A sent transaction is archived once its Peppol Reporting is done. A failed transaction never
+   * A sent transaction is archived once its Peppol Reporting is done. If it is still waiting for its
+   * MLS, it is only archived once it was sent before the MLS pending cutoff, so that a late MLS can
+   * still be correlated and a missing MLS can still be notified. A failed transaction never
    * creates a Peppol Reporting record, so it is archived independent of the reporting status once
    * it was closed by an operator or once it was completed before the provided cutoff.
    * </p>
@@ -98,6 +100,9 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
    * @param aFailedCutoffDT
    *        Failed transactions completed before this date time are archived even if they were not
    *        closed. May not be <code>null</code>.
+   * @param aMlsPendingCutoffDT
+   *        Sent transactions still waiting for their MLS are only archived if they were sent before
+   *        this date time. May not be <code>null</code>.
    * @param aParams
    *        The parameters to which the values of the placeholders of the condition are appended.
    *        May not be <code>null</code>.
@@ -106,15 +111,18 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
    */
   @NonNull
   static String getArchivalCondition (@NonNull final OffsetDateTime aFailedCutoffDT,
+                                      @NonNull final OffsetDateTime aMlsPendingCutoffDT,
                                       @NonNull final ConstantPreparedStatementDataProvider aParams)
   {
     aParams.addValue (EOutboundStatus.SENT.getID ())
            .addValue (EReportingStatus.REPORTED.getID ())
            .addValue (EReportingStatus.EXCLUDED.getID ())
+           .addValue (EMlsReceptionStatus.PENDING.getID ())
+           .addValue (DBValueHelper.toTimestamp (aMlsPendingCutoffDT))
            .addValue (EOutboundStatus.REJECTED.getID ())
            .addValue (EOutboundStatus.PERMANENTLY_FAILED.getID ())
            .addValue (DBValueHelper.toTimestamp (aFailedCutoffDT));
-    return "((status=? AND reporting_status IN (?,?))" +
+    return "((status=? AND reporting_status IN (?,?) AND (mls_status IS NULL OR mls_status<>? OR completed_dt < ?))" +
            " OR (status IN (?,?) AND (closed_dt IS NOT NULL OR completed_dt < ?)))";
   }
 
@@ -657,13 +665,15 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
   @NonNull
   @ReturnsMutableCopy
   public ICommonsList <IOutboundTransaction> getAllForArchival (@Nonnegative final int nBatchSize,
-                                                                @NonNull final OffsetDateTime aFailedCutoffDT)
+                                                                @NonNull final OffsetDateTime aFailedCutoffDT,
+                                                                @NonNull final OffsetDateTime aMlsPendingCutoffDT)
   {
     ValueEnforcer.isGT0 (nBatchSize, "BatchSize");
     ValueEnforcer.notNull (aFailedCutoffDT, "FailedCutoffDT");
+    ValueEnforcer.notNull (aMlsPendingCutoffDT, "MlsPendingCutoffDT");
 
     final ConstantPreparedStatementDataProvider aParams = new ConstantPreparedStatementDataProvider ();
-    final String sCondition = getArchivalCondition (aFailedCutoffDT, aParams);
+    final String sCondition = getArchivalCondition (aFailedCutoffDT, aMlsPendingCutoffDT, aParams);
     final ICommonsList <DBResultRow> aRows = newExecutor ().queryAll ("SELECT " +
                                                                       COLS +
                                                                       " FROM " +

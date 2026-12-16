@@ -257,8 +257,10 @@ public final class DirectoryFileProcessor
     {
       final File aMoved = _moveFileToDir (aPendingFile, aSuccessDir);
       if (aMoved != null)
+      {
         _writeResultJson (aSuccessDir, aMoved.getName () + ".json", _createSuccessJson (sOriginalName, aTxFinal));
-      _writeResultJson (aSuccessDir, aMoved.getName () + ".report.json", aSendingReport.getAsJsonObject ());
+        _writeResultJson (aSuccessDir, aMoved.getName () + ".report.json", aSendingReport.getAsJsonObject ());
+      }
       LOGGER.info (sLogPrefix + "Successfully sent '" + sOriginalName + "' (tx=" + aTx.getID () + ")");
     }
     else
@@ -270,6 +272,7 @@ public final class DirectoryFileProcessor
                                                                                         eStatus.getID ();
         final File aMoved = _moveFileToDir (aPendingFile, aErrorDir);
         if (aMoved != null)
+        {
           _writeResultJson (aErrorDir,
                             aMoved.getName () + ".json",
                             _createErrorJson (sOriginalName,
@@ -277,7 +280,8 @@ public final class DirectoryFileProcessor
                                               aTx.getID (),
                                               eStatus.getID (),
                                               sError));
-        _writeResultJson (aErrorDir, aMoved.getName () + ".report.json", aSendingReport.getAsJsonObject ());
+          _writeResultJson (aErrorDir, aMoved.getName () + ".report.json", aSendingReport.getAsJsonObject ());
+        }
         LOGGER.warn (sLogPrefix + "Failed to send '" + sOriginalName + "' (tx=" + aTx.getID () + "): " + sError);
       }
       else

@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.string.StringHelper;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
@@ -70,7 +71,8 @@ public class InboundController
    * @param sC4CountryCode
    *        The C4 country code to store. May not be <code>null</code>.
    * @return A {@link ReportResponse} on success, 404 if the transaction does not exist, or 400 if
-   *         the C4 country code was already set.
+   *         the SBDH Instance ID contains control characters, if the C4 country code is invalid or
+   *         if the C4 country code was already set.
    */
   @PostMapping ("/report")
   @Operation (summary = "Report C4 country code for an inbound transaction",
@@ -80,7 +82,7 @@ public class InboundController
   @ApiResponses ({ @ApiResponse (responseCode = "200",
                                  description = "Country code stored and reporting record created"),
                    @ApiResponse (responseCode = "400",
-                                 description = "The transaction already has a C4 country code stored",
+                                 description = "The SBDH Instance ID contains control characters, the C4 country code is not a two character country code, or the transaction already has a C4 country code stored",
                                  content = @Content),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
@@ -91,10 +93,23 @@ public class InboundController
   public ResponseEntity <ReportResponse> reportInbound (@Parameter (description = "Peppol SBDH Instance Identifier of the inbound message",
                                                                     required = true,
                                                                     example = "550e8400-e29b-41d4-a716-446655440000") @RequestParam ("sbdhInstanceID") final String sSbdhInstanceID,
-                                                        @Parameter (description = "ISO 3166-1 alpha-2 country code of the final receiver (C4)",
+                                                        @Parameter (description = "ISO 3166-1 alpha-2 country code of the final receiver (C4). It is upper-cased and must consist of two characters out of A-Z and 0-9 (e.g. 'ZZ' or '1A') since 0.15.1.",
                                                                     required = true,
                                                                     example = "AT") @RequestParam ("c4CountryCode") final String sC4CountryCode)
   {
+    if (!ApiInputHelper.isValidSingleLine (sSbdhInstanceID))
+      return ResponseEntity.badRequest ()
+                           .body (new ReportResponse (null,
+                                                      "invalid",
+                                                      ApiInputHelper.getSingleLineErrorMessage ("sbdhInstanceID")));
+
+    final String sNormalizedC4CountryCode = ApiInputHelper.getNormalizedCountryCode (sC4CountryCode);
+    if (sNormalizedC4CountryCode == null)
+      return ResponseEntity.badRequest ()
+                           .body (new ReportResponse (null,
+                                                      "invalid",
+                                                      ApiInputHelper.getCountryCodeErrorMessage ("c4CountryCode")));
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
 
     // Does a transaction exist for the provided SBDH Instance ID?
@@ -107,20 +122,20 @@ public class InboundController
       return ResponseEntity.badRequest ().build ();
 
     LOGGER.info ("Storing C4 Country Code '" +
-                 sC4CountryCode +
+                 sNormalizedC4CountryCode +
                  "' to inbound transaction '" +
                  aTx.getID () +
                  "' with SBDH ID '" +
-                 sSbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                  "'");
 
     // Store the country code for C4 and create the reporting entry
-    aTxMgr.updateC4CountryCode (aTx.getID (), sC4CountryCode);
+    aTxMgr.updateC4CountryCode (aTx.getID (), sNormalizedC4CountryCode);
     APPeppolReportingHelper.createInboundPeppolReportingItem (aTx.getID ());
 
     return ResponseEntity.ok (new ReportResponse (aTx.getID (),
                                                   "updated",
-                                                  "C4 country code set to '" + sC4CountryCode + "'"));
+                                                  "C4 country code set to '" + sNormalizedC4CountryCode + "'"));
   }
 
   /**
@@ -139,6 +154,9 @@ public class InboundController
               description = "Returns the current status of a specific inbound transaction. By default only the active " +
                             "inbound_transaction table is searched. Pass includeArchive=true to also consider archived transactions.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction found"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -151,6 +169,9 @@ public class InboundController
                                                                 @Parameter (description = "When true, the archive table is consulted if the transaction is not in the active table. Since 0.9.0.") @RequestParam (name = "includeArchive",
                                                                                                                                                                                                                   defaultValue = "false") final boolean bIncludeArchive)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     final IInboundTransaction aTx = bIncludeArchive ? aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID)
                                                     : aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
@@ -225,6 +246,9 @@ public class InboundController
                    @ApiResponse (responseCode = "204",
                                  description = "The transaction exists and the C4 country code is already set",
                                  content = @Content),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -235,6 +259,9 @@ public class InboundController
                                                                                                         required = true,
                                                                                                         example = "550e8400-e29b-41d4-a716-446655440000") @PathVariable ("sbdhInstanceID") final String sbdhInstanceID)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
     if (aTx == null)

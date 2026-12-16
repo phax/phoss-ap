@@ -39,6 +39,7 @@ import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.io.stream.CountingInputStream;
 import com.helger.base.io.stream.HasInputStream;
 import com.helger.base.io.stream.StreamHelper;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.string.StringHelper;
 import com.helger.base.timing.StopWatch;
 import com.helger.base.wrapper.Wrapper;
@@ -588,6 +589,21 @@ public final class OutboundOrchestrator
     final String sDocumentHash = HashHelper.getDigestHex (aMD);
 
     final String sSbdhInstanceID = aSbdData.getInstanceIdentifier ();
+
+    // Identifiers are single line values. Control characters like line breaks could forge log
+    // entries (CWE-117)
+    if (LogEscapeHelper.containsCharToEscape (sSbdhInstanceID))
+    {
+      LOGGER.error (sLogPrefix +
+                    "The SBDH Instance ID '" +
+                    LogEscapeHelper.getEscaped (sSbdhInstanceID) +
+                    "' contains control characters - rejecting the SBD");
+
+      // No need to keep the temporary file
+      aDocPayloadMgr.deleteDocument (aTempPathHolder.get ());
+      return OutboundSubmitResult.failure ("The SBDH Instance Identifier must not contain control characters like line breaks");
+    }
+
     LOGGER.info (sLogPrefix + "Found SBDH Instance ID '" + sSbdhInstanceID + "'");
 
     final String sDocumentPath;

@@ -33,6 +33,7 @@ import com.helger.annotation.concurrent.Immutable;
 import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.EContinue;
 import com.helger.base.state.ESuccess;
 import com.helger.base.string.StringHelper;
@@ -1220,7 +1221,9 @@ public final class InboundOrchestrator
    * @param aSBDBytes
    *        The raw Standard Business Document bytes. May not be <code>null</code>.
    * @return A list of processing error details that the boundary layer must report back to the AS4
-   *         layer as EBMS errors. Never <code>null</code> but maybe empty.
+   *         layer as EBMS errors. Never <code>null</code> but maybe empty. Since 0.15.1 a document
+   *         whose SBDH Instance Identifier or AS4 message ID contains control characters is rejected
+   *         with an error.
    * @throws Exception
    *         In case of an unexpected processing error.
    */
@@ -1268,8 +1271,25 @@ public final class InboundOrchestrator
         }
         final String sC2ID = CertificateHelper.getSubjectCN (aSigningCert);
         if (!CPhossAP.isPeppolSeatID (sC2ID))
-          LOGGER.error ("Received C2 ID '" + sC2ID + "' does not seem to be a valid Peppol Seat ID");
+          LOGGER.error ("Received C2 ID '" +
+                        LogEscapeHelper.getEscaped (sC2ID) +
+                        "' does not seem to be a valid Peppol Seat ID");
         final String sC3ID = APCoreConfig.getPeppolOwnerSeatID ();
+
+        // Identifiers are single line values. Control characters like line breaks could forge log
+        // entries (CWE-117), so such a document is rejected before anything is stored
+        if (LogEscapeHelper.containsCharToEscape (sSbdhInstanceID) || LogEscapeHelper.containsCharToEscape (sAS4MessageID))
+        {
+          final String sMsg = "Rejecting the inbound message, because its SBDH Instance Identifier '" +
+                              LogEscapeHelper.getEscaped (sSbdhInstanceID) +
+                              "' or its AS4 message ID '" +
+                              LogEscapeHelper.getEscaped (sAS4MessageID) +
+                              "' contains control characters";
+          LOGGER.error (sLogPrefix + sMsg);
+          aSpan.setStatusError ("Invalid identifier");
+          aProcessingErrors.add (sMsg);
+          return aProcessingErrors;
+        }
 
         LOGGER.info (sLogPrefix +
                      "Received inbound SBD - SBDH ID '" +
@@ -1417,9 +1437,9 @@ public final class InboundOrchestrator
           {
             LOGGER.warn (sLogPrefix +
                          "Some MLS_TO parts were provided ('" +
-                         sScheme +
+                         LogEscapeHelper.getEscaped (sScheme) +
                          "' and '" +
-                         sValue +
+                         LogEscapeHelper.getEscaped (sValue) +
                          "') but they were ignored because they are invalid or do not correlate to the sending C2");
           }
         }

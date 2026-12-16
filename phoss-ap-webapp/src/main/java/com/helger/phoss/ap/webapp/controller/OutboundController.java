@@ -36,6 +36,7 @@ import org.w3c.dom.Document;
 
 import com.helger.annotation.style.VisibleForTesting;
 import com.helger.base.io.stream.StreamHelper;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.string.StringHelper;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.ddd.DocumentDetails;
@@ -240,6 +241,76 @@ public class OutboundController
   }
 
   /**
+   * Validate that none of the single line parameters of an outbound submission contains control
+   * characters (CWE-117). All parameters are optional.
+   *
+   * @param sSbdhInstanceID
+   *        The SBDH Instance ID as provided. May be <code>null</code>.
+   * @param sMlsTo
+   *        The MLS "To" participant ID as provided. May be <code>null</code>.
+   * @param sSbdhStandard
+   *        The SBDH Standard override as provided. May be <code>null</code>.
+   * @param sSbdhTypeVersion
+   *        The SBDH TypeVersion override as provided. May be <code>null</code>.
+   * @param sSbdhType
+   *        The SBDH Type override as provided. May be <code>null</code>.
+   * @param sPayloadMimeType
+   *        The payload MIME type as provided. May be <code>null</code>.
+   * @param sAS4MessageID
+   *        The requested AS4 message ID as provided. May be <code>null</code>.
+   * @return A 400 Bad Request response naming the first offending parameter, <code>null</code> if
+   *         all parameters are valid.
+   * @since 0.15.1
+   */
+  @Nullable
+  @VisibleForTesting
+  static ResponseEntity <String> validateSingleLineParams (@Nullable final String sSbdhInstanceID,
+                                                           @Nullable final String sMlsTo,
+                                                           @Nullable final String sSbdhStandard,
+                                                           @Nullable final String sSbdhTypeVersion,
+                                                           @Nullable final String sSbdhType,
+                                                           @Nullable final String sPayloadMimeType,
+                                                           @Nullable final String sAS4MessageID)
+  {
+    final String [] aNames = { "sbdhInstanceID",
+                               "mlsTo",
+                               "sbdhStandard",
+                               "sbdhTypeVersion",
+                               "sbdhType",
+                               "payloadMimeType",
+                               "requestedAS4MessageID" };
+    final String [] aValues = { sSbdhInstanceID,
+                                sMlsTo,
+                                sSbdhStandard,
+                                sSbdhTypeVersion,
+                                sSbdhType,
+                                sPayloadMimeType,
+                                sAS4MessageID };
+    for (int i = 0; i < aNames.length; ++i)
+    {
+      final ResponseEntity <String> aErr = ApiInputHelper.validateSingleLine (aNames[i], aValues[i]);
+      if (aErr != null)
+        return aErr;
+    }
+    return null;
+  }
+
+  /**
+   * Create the 400 Bad Request response for an invalid C1 country code.
+   *
+   * @param sFieldName
+   *        The name of the parameter or field. May neither be <code>null</code> nor empty.
+   * @return The response. Never <code>null</code>.
+   */
+  @NonNull
+  private static ResponseEntity <String> _invalidCountryCode (@NonNull final String sFieldName)
+  {
+    return ResponseEntity.badRequest ()
+                         .body (JsonValue.create (ApiInputHelper.getCountryCodeErrorMessage (sFieldName))
+                                         .getAsJsonString ());
+  }
+
+  /**
    * Validate the SBDH override parameters against the syntax used by the provided document type
    * identifier. Document types with a non-XML syntax specific ID (like
    * <code>urn:peppol:doctype:pdf+xml</code> used for the French Factur-X document types) carry
@@ -291,9 +362,9 @@ public class OutboundController
         LOGGER.warn ("The document type ID '" +
                      aDocTypeID.getURIEncoded () +
                      "' uses the XML syntax '" +
-                     sSyntaxSpecificID +
+                     LogEscapeHelper.getEscaped (sSyntaxSpecificID) +
                      "' but the payload MIME type '" +
-                     sPayloadMimeType +
+                     LogEscapeHelper.getEscaped (sPayloadMimeType) +
                      "' was provided. The payload will be wrapped in a 'BinaryContent' element, which the receiver most likely does not expect.");
       return null;
     }
@@ -378,7 +449,7 @@ public class OutboundController
                             "Returns a Phase4PeppolSendingReport as JSON.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Document accepted and sent successfully"),
                    @ApiResponse (responseCode = "400",
-                                 description = "Invalid Peppol identifier (sender, receiver, document type or process), missing SBDH parameters for a non-XML document type, invalid MLS type, or an AS4 message ID that is invalid or was already used"),
+                                 description = "Invalid Peppol identifier (sender, receiver, document type or process), invalid C1 country code, control characters in a single line parameter (like sbdhInstanceID or payloadMimeType), missing SBDH parameters for a non-XML document type, invalid MLS type, or an AS4 message ID that is invalid or was already used"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -399,7 +470,7 @@ public class OutboundController
                                                     @Parameter (description = "Peppol Process Identifier",
                                                                 required = true,
                                                                 example = "cenbii-procid-ubl::urn:peppol:pint:billing-1@jp-1") @PathVariable ("processID") final String sProcessID,
-                                                    @Parameter (description = "ISO 3166-1 alpha-2 country code of the sender (C1)",
+                                                    @Parameter (description = "ISO 3166-1 alpha-2 country code of the sender (C1). It is upper-cased and must consist of two characters out of A-Z and 0-9 (e.g. 'ZZ' or '1A') since 0.15.1.",
                                                                 required = true,
                                                                 example = "AT") @PathVariable ("c1CountryCode") final String sC1CountryCode,
                                                     @Parameter (hidden = true) @NonNull final HttpServletRequest aServletRequest,
@@ -431,6 +502,20 @@ public class OutboundController
       LOGGER.info ("Peppol AP sending is disabled");
       return ResponseEntity.notFound ().build ();
     }
+
+    final ResponseEntity <String> aSingleLineErr = validateSingleLineParams (sSbdhInstanceID,
+                                                                             sMlsTo,
+                                                                             sSbdhStandard,
+                                                                             sSbdhTypeVersion,
+                                                                             sSbdhType,
+                                                                             sPayloadMimeType,
+                                                                             sAS4MessageID);
+    if (aSingleLineErr != null)
+      return aSingleLineErr;
+
+    final String sNormalizedC1CountryCode = ApiInputHelper.getNormalizedCountryCode (sC1CountryCode);
+    if (sNormalizedC1CountryCode == null)
+      return _invalidCountryCode ("c1CountryCode");
 
     final ResponseEntity <String> aCustomErr = _validateCustomFields (sCustom1, sCustom2, sCustom3);
     if (aCustomErr != null)
@@ -524,7 +609,7 @@ public class OutboundController
                                                                                          aDocTypeID,
                                                                                          aProcessID,
                                                                                          sEffectiveSbdhInstanceID,
-                                                                                         sC1CountryCode,
+                                                                                         sNormalizedC1CountryCode,
                                                                                          aIS,
                                                                                          sMlsTo,
                                                                                          sSbdhStandard,
@@ -581,7 +666,7 @@ public class OutboundController
                             "(sender, receiver, document type, process, C1 country code) and the MLS_TYPE are extracted from the SBDH.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "SBD accepted and sent successfully"),
                    @ApiResponse (responseCode = "400",
-                                 description = "Failed to submit the outbound SBD transaction, or an AS4 message ID that is invalid or was already used"),
+                                 description = "Failed to submit the outbound SBD transaction (including an SBDH Instance Identifier with control characters), control characters in mlsTo, or an AS4 message ID that is invalid or was already used"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -607,6 +692,16 @@ public class OutboundController
       LOGGER.info ("Peppol AP sending is disabled");
       return ResponseEntity.notFound ().build ();
     }
+
+    final ResponseEntity <String> aSingleLineErr = validateSingleLineParams (null,
+                                                                             sMlsTo,
+                                                                             null,
+                                                                             null,
+                                                                             null,
+                                                                             null,
+                                                                             sAS4MessageID);
+    if (aSingleLineErr != null)
+      return aSingleLineErr;
 
     final ResponseEntity <String> aCustomErr = _validateCustomFields (sCustom1, sCustom2, sCustom3);
     if (aCustomErr != null)
@@ -688,7 +783,7 @@ public class OutboundController
                             "Does not support binary payloads or SBDH overrides. Since v0.2.0.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Document accepted and sent successfully"),
                    @ApiResponse (responseCode = "400",
-                                 description = "Empty body, invalid XML, unrecognised document type, invalid participant ID, invalid MLS type, or an AS4 message ID that is invalid or was already used"),
+                                 description = "Empty body, invalid XML, unrecognised document type, invalid participant ID, invalid C1 country code, control characters in sbdhInstanceID or mlsTo, invalid MLS type, or an AS4 message ID that is invalid or was already used"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -703,7 +798,7 @@ public class OutboundController
                                                    @Parameter (description = "Peppol Participant ID of the receiver (C4)",
                                                                required = true,
                                                                example = "iso6523-actorid-upis::0088:receiverbackend") @PathVariable ("receiverID") final String sReceiverID,
-                                                   @Parameter (description = "ISO 3166-1 alpha-2 country code of the sender (C1)",
+                                                   @Parameter (description = "ISO 3166-1 alpha-2 country code of the sender (C1). It is upper-cased and must consist of two characters out of A-Z and 0-9 (e.g. 'ZZ' or '1A') since 0.15.1.",
                                                                required = true,
                                                                example = "AT") @PathVariable ("c1CountryCode") final String sC1CountryCode,
                                                    @Parameter (hidden = true) @NonNull final HttpServletRequest aServletRequest,
@@ -727,6 +822,20 @@ public class OutboundController
       LOGGER.info ("Peppol AP sending is disabled");
       return ResponseEntity.notFound ().build ();
     }
+
+    final ResponseEntity <String> aSingleLineErr = validateSingleLineParams (sSbdhInstanceID,
+                                                                             sMlsTo,
+                                                                             null,
+                                                                             null,
+                                                                             null,
+                                                                             null,
+                                                                             sAS4MessageID);
+    if (aSingleLineErr != null)
+      return aSingleLineErr;
+
+    final String sNormalizedC1CountryCode = ApiInputHelper.getNormalizedCountryCode (sC1CountryCode);
+    if (sNormalizedC1CountryCode == null)
+      return _invalidCountryCode ("c1CountryCode");
 
     final ResponseEntity <String> aCustomErr = _validateCustomFields (sCustom1, sCustom2, sCustom3);
     if (aCustomErr != null)
@@ -828,7 +937,7 @@ public class OutboundController
                                                                                          aDocTypeID,
                                                                                          aProcessID,
                                                                                          sEffectiveSbdhInstanceID,
-                                                                                         sC1CountryCode,
+                                                                                         sNormalizedC1CountryCode,
                                                                                          aPayloadIS,
                                                                                          sMlsTo,
                                                                                          null,
@@ -877,7 +986,7 @@ public class OutboundController
   @ApiResponses ({ @ApiResponse (responseCode = "200",
                                  description = "Document fetched, accepted and sent successfully"),
                    @ApiResponse (responseCode = "400",
-                                 description = "Outbound S3 disabled, missing required fields, invalid identifiers, missing SBDH parameters for a non-XML document type, invalid MLS type, an AS4 message ID that is invalid or was already used, or S3 fetch failed"),
+                                 description = "Outbound S3 disabled, missing required fields, invalid identifiers, invalid C1 country code, control characters in a single line field (like sbdhInstanceID, payloadMimeType, s3Bucket or s3Key), missing SBDH parameters for a non-XML document type, invalid MLS type, an AS4 message ID that is invalid or was already used, or S3 fetch failed"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -913,6 +1022,26 @@ public class OutboundController
                            .body (JsonValue.create ("Missing required fields: senderID, receiverID, docTypeID, processID, c1CountryCode, s3Key")
                                            .getAsJsonString ());
     }
+
+    final ResponseEntity <String> aSingleLineErr = validateSingleLineParams (aRequest.getSbdhInstanceID (),
+                                                                             aRequest.getMlsTo (),
+                                                                             aRequest.getSbdhStandard (),
+                                                                             aRequest.getSbdhTypeVersion (),
+                                                                             aRequest.getSbdhType (),
+                                                                             aRequest.getPayloadMimeType (),
+                                                                             aRequest.getRequestedAS4MessageID ());
+    if (aSingleLineErr != null)
+      return aSingleLineErr;
+
+    ResponseEntity <String> aS3Err = ApiInputHelper.validateSingleLine ("s3Bucket", aRequest.getS3Bucket ());
+    if (aS3Err == null)
+      aS3Err = ApiInputHelper.validateSingleLine ("s3Key", aRequest.getS3Key ());
+    if (aS3Err != null)
+      return aS3Err;
+
+    final String sNormalizedC1CountryCode = ApiInputHelper.getNormalizedCountryCode (aRequest.getC1CountryCode ());
+    if (sNormalizedC1CountryCode == null)
+      return _invalidCountryCode ("c1CountryCode");
 
     final ResponseEntity <String> aCustomErr = _validateCustomFields (aRequest.getCustom1 (),
                                                                       aRequest.getCustom2 (),
@@ -1033,7 +1162,7 @@ public class OutboundController
                                                                                          aDocTypeID,
                                                                                          aProcessID,
                                                                                          sEffectiveSbdhInstanceID,
-                                                                                         aRequest.getC1CountryCode (),
+                                                                                         sNormalizedC1CountryCode,
                                                                                          aIS,
                                                                                          aRequest.getMlsTo (),
                                                                                          aRequest.getSbdhStandard (),
@@ -1062,7 +1191,11 @@ public class OutboundController
     }
     catch (final Exception ex)
     {
-      LOGGER.error ("Failed to fetch document from S3 bucket '" + sS3Bucket + "' key '" + aRequest.getS3Key () + "'",
+      LOGGER.error ("Failed to fetch document from S3 bucket '" +
+                    LogEscapeHelper.getEscaped (sS3Bucket) +
+                    "' key '" +
+                    LogEscapeHelper.getEscaped (aRequest.getS3Key ()) +
+                    "'",
                     ex);
       return ResponseEntity.badRequest ()
                            .body (JsonValue.create ("Failed to fetch document from S3: " + ex.getMessage ())
@@ -1086,6 +1219,9 @@ public class OutboundController
               description = "Returns the current status of a specific outbound transaction. By default only the active " +
                             "outbound_transaction table is searched. Pass includeArchive=true to also consider archived transactions.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction found"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -1098,8 +1234,11 @@ public class OutboundController
                                                                  @Parameter (description = "When true, the archive table is consulted if the transaction is not in the active table. Since 0.9.0.") @RequestParam (name = "includeArchive",
                                                                                                                                                                                                                    defaultValue = "false") final boolean bIncludeArchive)
   {
+    if (!ApiInputHelper.isValidSingleLine (sSbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     LOGGER.info ("Checking for status of transmission with ID '" +
-                 sSbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                  "'" +
                  (bIncludeArchive ? " (including archive)" : ""));
 
@@ -1134,6 +1273,9 @@ public class OutboundController
                             "transaction. By default only the active outbound_transaction table is searched. Pass " +
                             "includeArchive=true to also consider archived transactions. Since 0.15.0.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction found"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The transaction ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
                                  content = @Content),
@@ -1145,8 +1287,11 @@ public class OutboundController
                                                                      @Parameter (description = "When true, the archive table is consulted if the transaction is not in the active table.") @RequestParam (name = "includeArchive",
                                                                                                                                                                                                        defaultValue = "false") final boolean bIncludeArchive)
   {
+    if (!ApiInputHelper.isValidSingleLine (sTransactionID))
+      return ResponseEntity.badRequest ().build ();
+
     LOGGER.info ("Checking for status of outbound transaction with ID '" +
-                 sTransactionID +
+                 LogEscapeHelper.getEscaped (sTransactionID) +
                  "'" +
                  (bIncludeArchive ? " (including archive)" : ""));
 

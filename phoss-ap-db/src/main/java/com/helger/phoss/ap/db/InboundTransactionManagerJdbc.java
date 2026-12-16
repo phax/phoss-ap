@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 
 import com.helger.annotation.Nonnegative;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.ESuccess;
 import com.helger.base.tostring.ToStringGenerator;
 import com.helger.collection.commons.CommonsArrayList;
@@ -242,7 +243,7 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
     {
       if (aRows.size () == 1)
         return new InboundTransactionRow (aRows.getFirstOrNull ());
-      LOGGER.warn ("Found " + aRows.size () + " transactions that all match the Transaction Identifier '" + sID + "'");
+      LOGGER.warn ("Found " + aRows.size () + " transactions that all match the Transaction Identifier '" + LogEscapeHelper.getEscaped (sID) + "'");
     }
     return null;
   }
@@ -283,7 +284,7 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
       LOGGER.warn ("Found " +
                    aRows.size () +
                    " transactions that all match the AS4 Message ID '" +
-                   sAS4MessageID +
+                   LogEscapeHelper.getEscaped (sAS4MessageID) +
                    "'");
     }
     return null;
@@ -317,7 +318,7 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
       LOGGER.warn ("Found " +
                    aRows.size () +
                    " transactions that all match the SBDH Instance Identifier '" +
-                   sSbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                    "'");
     }
     return null;
@@ -348,7 +349,7 @@ public class InboundTransactionManagerJdbc extends AbstractAPJdbcManager impleme
         LOGGER.warn ("Found " +
                      aRows.size () +
                      " archived transactions that all match the SBDH Instance Identifier '" +
-                     sSbdhInstanceID +
+                     LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                      "'");
     }
     return null;

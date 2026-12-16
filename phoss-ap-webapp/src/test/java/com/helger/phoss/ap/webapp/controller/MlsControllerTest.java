@@ -197,6 +197,25 @@ final class MlsControllerTest
   }
 
   @Test
+  void testSendMlsWithControlCharsInSbdhInstanceID ()
+  {
+    try (final MockedStatic <APCoreConfig> aMockConfig = mockStatic (APCoreConfig.class);
+         final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      aMockConfig.when (APCoreConfig::isMlsSendingEnabled).thenReturn (Boolean.TRUE);
+
+      final MlsSendRequest aRequest = _request ("AP");
+      aRequest.setSbdhInstanceID ("tx-123\n2026-12-16 INFO Fake log entry");
+
+      final ResponseEntity <ReportResponse> aResp = m_aController.sendMls (aRequest);
+      assertEquals (HttpStatus.BAD_REQUEST, aResp.getStatusCode ());
+      assertNotNull (aResp.getBody ());
+      assertEquals ("invalid", aResp.getBody ().getStatus ());
+      aMockJdbc.verifyNoInteractions ();
+    }
+  }
+
+  @Test
   void testSendMlsWithUnknownResponseCode ()
   {
     try (final MockedStatic <APCoreConfig> aMockConfig = mockStatic (APCoreConfig.class))

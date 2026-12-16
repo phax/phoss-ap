@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.ESuccess;
 import com.helger.base.string.StringHelper;
 import com.helger.peppol.mls.EPeppolMLSResponseCode;
@@ -577,14 +578,17 @@ public final class MlsHandler
                  "Received MLS response (" +
                  eResponseCode.getID () +
                  ") for SBDH '" +
-                 sSbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                  "'");
 
     final IOutboundTransactionManager aOutboundMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
     final IOutboundTransaction aTx = aOutboundMgr.getBySbdhInstanceID (sSbdhInstanceID);
     if (aTx == null)
     {
-      LOGGER.warn (sLogPrefix + "No outbound transaction found for SBDH '" + sSbdhInstanceID + "'");
+      LOGGER.warn (sLogPrefix +
+                   "No outbound transaction found for SBDH '" +
+                   LogEscapeHelper.getEscaped (sSbdhInstanceID) +
+                   "'");
       return ESuccess.FAILURE;
     }
 

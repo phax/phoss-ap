@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import com.helger.annotation.Nonnegative;
 import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.numeric.mutable.MutableBoolean;
 import com.helger.base.state.EChange;
 import com.helger.base.state.EContinue;
@@ -141,7 +142,7 @@ public class AS4DuplicateManagerJdbc extends AbstractAPJdbcManager implements IA
       if (nExisting > 0)
       {
         if (LOGGER.isDebugEnabled ())
-          LOGGER.debug ("AS4 message ID '" + sMessageID + "' is already known - duplicate");
+          LOGGER.debug ("AS4 message ID '" + LogEscapeHelper.getEscaped (sMessageID) + "' is already known - duplicate");
         aIsDup.set (true);
       }
       else
@@ -162,7 +163,7 @@ public class AS4DuplicateManagerJdbc extends AbstractAPJdbcManager implements IA
             LOGGER.debug ("Insert into " +
                           m_sTableName +
                           " for AS4 message ID '" +
-                          sMessageID +
+                          LogEscapeHelper.getEscaped (sMessageID) +
                           "' affected " +
                           nRowsAffected +
                           " rows - treating as duplicate");
@@ -173,7 +174,7 @@ public class AS4DuplicateManagerJdbc extends AbstractAPJdbcManager implements IA
     {
       // Most likely concurrent insert - treat as duplicate
       LOGGER.warn ("Failed to insert AS4 duplicate item for message ID '" +
-                   sMessageID +
+                   LogEscapeHelper.getEscaped (sMessageID) +
                    "' (likely concurrent insert) - see the preceeding log");
       return EContinue.BREAK;
     }

@@ -325,4 +325,46 @@ final class OperationsControllerTest
       assertArrayEquals (aBytes, aResp.getBody ());
     }
   }
+
+  @Test
+  void testControlCharsInIDsAreRejected ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class);
+         final MockedStatic <InboundOrchestrator> aMockOrchestrator = mockStatic (InboundOrchestrator.class))
+    {
+      final String sBadID = "tx-123\n2026-12-16 INFO Fake log entry";
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.getInboundPayload (sBadID).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.replayInbound (sBadID).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.reverifyAndForwardInbound (sBadID).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.closeInbound (sBadID, null).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.getOutboundPayload (sBadID).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, m_aController.closeOutbound (sBadID, null).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST,
+                    m_aController.resetCircuitBreaker ("smp$https://smp.example.org\r\nFake").getStatusCode ());
+
+      // Rejected before any lookup
+      aMockJdbc.verifyNoInteractions ();
+      aMockOrchestrator.verifyNoInteractions ();
+    }
+  }
+
+  @Test
+  void testCloseInboundWithMultiLineNote ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMockJdbc = mockStatic (APJdbcMetaManager.class))
+    {
+      final String sNote = "Delivered manually\nTicket 4711";
+      final IInboundTransactionManager aTxMgr = mock (IInboundTransactionManager.class);
+      final IInboundTransaction aTx = _mockInboundTx (EInboundStatus.PERMANENTLY_FAILED);
+      when (aTxMgr.getBySbdhInstanceID ("tx-123")).thenReturn (aTx);
+      when (aTxMgr.close ("id-123", sNote)).thenReturn (ESuccess.SUCCESS);
+      when (aTxMgr.getBySbdhInstanceIDIncludingArchive ("tx-123")).thenReturn (aTx);
+      aMockJdbc.when (APJdbcMetaManager::getInboundTransactionMgr).thenReturn (aTxMgr);
+
+      // A multi-line note is legitimate and stored unchanged
+      final ResponseEntity <InboundTransactionResponse> aResp = m_aController.closeInbound ("tx-123", sNote);
+      assertEquals (HttpStatus.OK, aResp.getStatusCode ());
+      verify (aTxMgr).close ("id-123", sNote);
+    }
+  }
 }

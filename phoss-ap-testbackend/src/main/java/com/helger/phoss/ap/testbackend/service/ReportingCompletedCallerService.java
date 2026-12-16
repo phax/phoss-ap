@@ -32,6 +32,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.helger.base.log.LogEscapeHelper;
+
 /**
  * Service that calls back to phoss-ap's inbound report endpoint to notify that a document has been
  * successfully received and to provide the C4 country code for Peppol reporting.
@@ -68,9 +70,9 @@ public class ReportingCompletedCallerService
     final String sCountryCode = sC4CountryCode != null ? sC4CountryCode : m_sDefaultCountryCode;
 
     LOGGER.info ("Triggering Peppol Rporting callback to phoss-ap: sbdhInstanceID=" +
-                 sSbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                  "; c4CountryCode=" +
-                 sCountryCode);
+                 LogEscapeHelper.getEscaped (sCountryCode));
 
     final String sTargetURL = m_sPhossAPBaseURL +
                               "/api/inbound/report?sbdhInstanceID=" +

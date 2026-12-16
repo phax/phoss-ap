@@ -1,4 +1,4 @@
-# phoss-ap
+# phoss AP
 
 <!-- ph-badge-start -->
 [![Sonatype Central](https://maven-badges.sml.io/sonatype-central/com.helger.phoss.ap/phoss-ap-parent-pom/badge.svg)](https://maven-badges.sml.io/sonatype-central/com.helger.phoss.ap/phoss-ap-parent-pom/)
@@ -7,7 +7,7 @@
 > If this project saved you some time or made your day a little easier, a star would mean a lot — it helps others find it too.
 <!-- ph-badge-end -->
 
-phoss Peppol Access Point - when looking for the SMP, see [phoss SMP](https://github.com/phax/phoss-smp)
+phoss AP is a Peppol Access Point (AP). See also the counterpart [phoss SMP](https://github.com/phax/phoss-smp) solution for a Service Metadata Publisher.
 
 A complete open-source Peppol Access Point based on [phase4](https://github.com/phax/phase4).
 

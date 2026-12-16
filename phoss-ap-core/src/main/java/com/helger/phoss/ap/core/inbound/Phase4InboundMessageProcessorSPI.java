@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.unece.cefact.namespaces.sbdh.StandardBusinessDocument;
 
 import com.helger.annotation.style.IsSPIImplementation;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.datetime.xml.XMLOffsetDateTime;
 import com.helger.http.header.HttpHeaderMap;
@@ -137,6 +138,6 @@ public class Phase4InboundMessageProcessorSPI implements IPhase4PeppolIncomingSB
                                          @NonNull final AS4ErrorList aEbmsErrorMessages)
   {
     if (LOGGER.isDebugEnabled ())
-      LOGGER.debug ("AS4 response message received: " + sResponseMessageID);
+      LOGGER.debug ("AS4 response message received: " + LogEscapeHelper.getEscaped (sResponseMessageID));
   }
 }

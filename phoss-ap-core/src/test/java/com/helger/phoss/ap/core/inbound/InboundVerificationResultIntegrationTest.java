@@ -47,6 +47,8 @@ import org.junit.After;
 import org.junit.ClassRule;
 import org.junit.Test;
 
+import com.helger.base.io.nonblocking.NonBlockingByteArrayInputStream;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.EContinue;
 import com.helger.base.state.ESuccess;
 import com.helger.base.wrapper.Wrapper;
@@ -61,6 +63,7 @@ import com.helger.peppol.mls.EPeppolMLSResponseCode;
 import com.helger.peppol.reporting.api.PeppolReportingItem;
 import com.helger.peppol.sbdh.EPeppolMLSType;
 import com.helger.peppol.sbdh.PeppolSBDHData;
+import com.helger.peppol.sbdh.PeppolSBDHDataWriter;
 import com.helger.peppol.servicedomain.EPeppolNetwork;
 import com.helger.peppolid.factory.PeppolIdentifierFactory;
 import com.helger.peppolid.peppol.doctype.EPredefinedDocumentTypeIdentifier;
@@ -89,6 +92,7 @@ import com.helger.phoss.ap.api.model.ForwardingResult;
 import com.helger.phoss.ap.api.model.IOutboundTransaction;
 import com.helger.phoss.ap.api.model.MlsOutcome;
 import com.helger.phoss.ap.api.model.MlsOutcomeIssue;
+import com.helger.phoss.ap.api.model.OutboundSubmitResult;
 import com.helger.phoss.ap.api.model.VerificationIssue;
 import com.helger.phoss.ap.api.model.VerificationOutcome;
 import com.helger.phoss.ap.api.model.VerifierResult;
@@ -97,10 +101,13 @@ import com.helger.phoss.ap.core.APCoreMetaManager;
 import com.helger.phoss.ap.core.job.RetryScheduler;
 import com.helger.phoss.ap.core.mls.MlsCreationResult;
 import com.helger.phoss.ap.core.mls.MlsHandler;
+import com.helger.phoss.ap.core.outbound.OutboundOrchestrator;
 import com.helger.phoss.ap.core.reporting.APPeppolReportingHelper;
 import com.helger.phoss.ap.db.APJdbcMetaManager;
 import com.helger.photon.io.PhotonWorkerPool;
+import com.helger.sbdh.SBDMarshaller;
 import com.helger.scope.mock.ScopeTestRule;
+import com.helger.xml.serialize.read.DOMReader;
 
 /**
  * Integration tests for the persisted verification verdict of {@link InboundOrchestrator}. Unlike
@@ -1116,13 +1123,36 @@ public final class InboundVerificationResultIntegrationTest
   @NonNull
   private static ICommonsList <String> _receive (@NonNull final PeppolSBDHData aSBD) throws Exception
   {
+    return _receive (aSBD, UUID.randomUUID () + "@phoss-ap-test");
+  }
+
+  /**
+   * Receive a document like the AS4 layer does.
+   *
+   * @param aSBD
+   *        The SBDH data of the received document. May not be <code>null</code>.
+   * @param sAS4MessageID
+   *        The AS4 message ID to use. May not be <code>null</code>.
+   * @return The processing errors. Never <code>null</code>.
+   */
+  @NonNull
+  private static ICommonsList <String> _receive (@NonNull final PeppolSBDHData aSBD,
+                                                 @NonNull final String sAS4MessageID) throws Exception
+  {
     return InboundOrchestrator.processIncomingDocument (LOG_PREFIX,
                                                         "incoming-" + UUID.randomUUID (),
-                                                        UUID.randomUUID () + "@phoss-ap-test",
+                                                        sAS4MessageID,
                                                         _getC2Certificate (),
                                                         null,
                                                         aSBD,
                                                         "<Invoice />".getBytes (StandardCharsets.UTF_8));
+  }
+
+  private static boolean _isControlCharRejection (@NonNull final ICommonsList <String> aErrors)
+  {
+    return aErrors.size () == 1 &&
+           aErrors.getFirstOrNull ().startsWith ("Rejecting the inbound message") &&
+           aErrors.getFirstOrNull ().endsWith ("contains control characters");
   }
 
   private static boolean _isSbdhRejection (@NonNull final ICommonsList <String> aErrors)
@@ -1151,6 +1181,68 @@ public final class InboundVerificationResultIntegrationTest
 
     // Same SBDH Instance Identifier with a different AS4 message ID
     assertTrue (_isSbdhRejection (_receive (_createBusinessDocumentSBD (sSbdhInstanceID))));
+  }
+
+  @Test
+  public void testSbdhInstanceIDWithControlCharsIsRejected () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final IInboundTransactionManager aMgr = APJdbcMetaManager.getInboundTransactionMgr ();
+
+    for (final String sSuffix : new String [] { "\n2026-12-16 INFO Fake log entry", "\r", "\u0000", "\u2028" })
+    {
+      final String sSbdhInstanceID = "test-" + UUID.randomUUID () + sSuffix;
+      final ICommonsList <String> aErrors = _receive (_createBusinessDocumentSBD (sSbdhInstanceID));
+      assertTrue (aErrors.toString (), _isControlCharRejection (aErrors));
+      // The error message must not contain the control characters itself
+      assertFalse (LogEscapeHelper.containsCharToEscape (aErrors.getFirstOrNull ()));
+      // Nothing was stored
+      assertFalse (aMgr.containsBySbdhInstanceID (sSbdhInstanceID));
+    }
+  }
+
+  @Test
+  public void testAS4MessageIDWithControlCharsIsRejected () throws Exception
+  {
+    _enableReceiving (EDuplicateDetectionMode.REJECT);
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID ();
+
+    final ICommonsList <String> aErrors = _receive (_createBusinessDocumentSBD (sSbdhInstanceID),
+                                                    UUID.randomUUID () + "@phoss-ap-test\nFake log entry");
+    assertTrue (aErrors.toString (), _isControlCharRejection (aErrors));
+    assertFalse (APJdbcMetaManager.getInboundTransactionMgr ().containsBySbdhInstanceID (sSbdhInstanceID));
+
+    // The same document with a valid AS4 message ID is accepted afterwards
+    assertTrue (_receive (_createBusinessDocumentSBD (sSbdhInstanceID)).isEmpty ());
+  }
+
+  @Test
+  public void testPrebuiltSBDWithControlCharsInSbdhInstanceIDIsRejected () throws Exception
+  {
+    final String sSbdhInstanceID = "test-" + UUID.randomUUID () + "\n2026-12-16 INFO Fake log entry";
+    final PeppolSBDHData aData = PeppolSBDHData.createUBL21 (DOMReader.readXMLDOM ("<Invoice xmlns='urn:oasis:names:specification:ubl:schema:xsd:Invoice-2' />")
+                                                                      .getDocumentElement (),
+                                                             PeppolIdentifierFactory.INSTANCE)
+                                               .setSenderWithDefaultScheme ("9915:sender")
+                                               .setReceiverWithDefaultScheme ("9915:receiver")
+                                               .setDocumentTypeWithBusdoxDocidQns ("urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0::2.1")
+                                               .setProcessWithDefaultScheme ("urn:fdc:peppol.eu:2017:poacc:billing:01:1.0")
+                                               .setCountryC1 ("DE")
+                                               .setInstanceIdentifier (sSbdhInstanceID);
+    final byte [] aSBDBytes = new SBDMarshaller ().getAsBytes (new PeppolSBDHDataWriter ().createStandardBusinessDocument (aData));
+    assertNotNull (aSBDBytes);
+
+    final OutboundSubmitResult aResult = OutboundOrchestrator.submitPrebuiltSBD (LOG_PREFIX,
+                                                                                 new NonBlockingByteArrayInputStream (aSBDBytes),
+                                                                                 null,
+                                                                                 null,
+                                                                                 null,
+                                                                                 null,
+                                                                                 null);
+    assertTrue (aResult.isFailure ());
+    assertEquals ("The SBDH Instance Identifier must not contain control characters like line breaks",
+                  aResult.getErrorMessage ());
+    assertNull (APJdbcMetaManager.getOutboundTransactionMgr ().getBySbdhInstanceID (sSbdhInstanceID));
   }
 
   @Test

@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.ESuccess;
 import com.helger.base.string.StringHelper;
 import com.helger.phoss.ap.api.IInboundTransactionManager;
@@ -119,12 +120,18 @@ public class OperationsController
   @Operation (summary = "Get the payload of an inbound transaction",
               description = "Returns the raw byte content of the document.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Payload content"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404",
                                  description = "Transaction or payload not found",
                                  content = @Content) })
   public ResponseEntity <byte []> getInboundPayload (@Parameter (description = "SBDH Instance ID",
                                                                  required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
     if (aTx == null)
@@ -137,7 +144,7 @@ public class OperationsController
     }
     catch (final Exception ex)
     {
-      LOGGER.error ("Failed to read payload for inbound transaction " + sbdhInstanceID, ex);
+      LOGGER.error ("Failed to read payload for inbound transaction " + LogEscapeHelper.getEscaped (sbdhInstanceID), ex);
       return ResponseEntity.notFound ().build ();
     }
   }
@@ -158,6 +165,9 @@ public class OperationsController
   @Operation (summary = "Replay an inbound transaction",
               description = "Forces a re-forwarding of an existing inbound transaction. Rejected with 409 are: archived transactions; transactions whose verification is not finished yet ('received' and 'receive_recovering' are processed automatically, use 'reverify-and-forward' for 'verification_deferred'); transactions in status 'forwarding'; and transactions whose status was changed concurrently, e.g. by the retry scheduler.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction replay initiated"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
                    @ApiResponse (responseCode = "409",
                                  description = "The transaction is archived, not verified yet, being forwarded or was changed concurrently",
@@ -166,6 +176,9 @@ public class OperationsController
   public ResponseEntity <InboundTransactionResponse> replayInbound (@Parameter (description = "SBDH Instance ID",
                                                                                 required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
     if (aTx == null)
@@ -175,7 +188,7 @@ public class OperationsController
       if (aArchivedTx == null)
         return ResponseEntity.notFound ().build ();
 
-      LOGGER.warn ("The inbound transaction '" + sbdhInstanceID + "' is archived - not replaying it");
+      LOGGER.warn ("The inbound transaction '" + LogEscapeHelper.getEscaped (sbdhInstanceID) + "' is archived - not replaying it");
       return ResponseEntity.status (HttpStatus.CONFLICT).body (InboundTransactionResponse.fromDomain (aArchivedTx));
     }
 
@@ -189,7 +202,7 @@ public class OperationsController
         eStatus == EInboundStatus.VERIFICATION_DEFERRED)
     {
       LOGGER.warn ("The inbound transaction '" +
-                   sbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sbdhInstanceID) +
                    "' is in status '" +
                    eStatus.getID () +
                    "' and its verification is not finished yet - not replaying it");
@@ -199,7 +212,7 @@ public class OperationsController
     // Somebody else is forwarding it right now - a replay would deliver it to C4 a second time
     if (eStatus == EInboundStatus.FORWARDING)
     {
-      LOGGER.warn ("The inbound transaction '" + sbdhInstanceID + "' is being forwarded right now - not replaying it");
+      LOGGER.warn ("The inbound transaction '" + LogEscapeHelper.getEscaped (sbdhInstanceID) + "' is being forwarded right now - not replaying it");
       return ResponseEntity.status (HttpStatus.CONFLICT).body (InboundTransactionResponse.fromDomain (aTx));
     }
 
@@ -208,7 +221,7 @@ public class OperationsController
     if (aTxMgr.claimForReplay (aTx.getID (), eStatus).isFailure ())
     {
       LOGGER.warn ("The status of the inbound transaction '" +
-                   sbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sbdhInstanceID) +
                    "' changed from '" +
                    eStatus.getID () +
                    "' in the meantime - not replaying it");
@@ -239,6 +252,9 @@ public class OperationsController
   @Operation (summary = "Re-verify and forward an inbound transaction",
               description = "Re-evaluates all registered inbound document verifiers against the stored payload and forwards the document, if they all accept it. This is the manual trigger for documents in status 'verification_deferred'; transactions in any other status are rejected with 409.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction re-verified and forwarded"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
                    @ApiResponse (responseCode = "409",
                                  description = "Transaction is not in status 'verification_deferred'",
@@ -249,6 +265,9 @@ public class OperationsController
   public ResponseEntity <InboundTransactionResponse> reverifyAndForwardInbound (@Parameter (description = "SBDH Instance ID",
                                                                                             required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     // Deliberately not looking into the archive - an archived transaction is done
     final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
@@ -261,7 +280,7 @@ public class OperationsController
     if (aTx.getStatus () != EInboundStatus.VERIFICATION_DEFERRED)
     {
       LOGGER.warn ("The inbound transaction '" +
-                   sbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sbdhInstanceID) +
                    "' is in status '" +
                    aTx.getStatus ().getID () +
                    "' and not in status '" +
@@ -296,6 +315,9 @@ public class OperationsController
   @Operation (summary = "Close a failed inbound transaction",
               description = "Marks an inbound transaction in status 'rejected' or 'permanently_failed' as handled by an operator, e.g. because the document was delivered to the Receiver Backend in another way or the failure was accepted. A closed transaction is archived with the next archival run. A failed transaction that is not closed is archived after 'archival.failed.delay' anyway. A closed transaction can still be replayed until it is archived - the replay reverts the closing. Rejected with 409 are: archived transactions, transactions in any other status, and transactions that are already closed.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction closed"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
                    @ApiResponse (responseCode = "409",
                                  description = "The transaction is archived, not failed or already closed",
@@ -305,6 +327,9 @@ public class OperationsController
                                                                    @Parameter (description = "Optional note on how the failure was handled") @RequestParam (name = "note",
                                                                                                                                                             required = false) final String note)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IInboundTransactionManager aTxMgr = APJdbcMetaManager.getInboundTransactionMgr ();
     final IInboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
     if (aTx == null)
@@ -314,7 +339,7 @@ public class OperationsController
       if (aArchivedTx == null)
         return ResponseEntity.notFound ().build ();
 
-      LOGGER.warn ("The inbound transaction '" + sbdhInstanceID + "' is archived - not closing it");
+      LOGGER.warn ("The inbound transaction '" + LogEscapeHelper.getEscaped (sbdhInstanceID) + "' is archived - not closing it");
       return ResponseEntity.status (HttpStatus.CONFLICT).body (InboundTransactionResponse.fromDomain (aArchivedTx));
     }
 
@@ -324,7 +349,7 @@ public class OperationsController
       final IInboundTransaction aCurrentTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
       final IInboundTransaction aFinalTx = aCurrentTx != null ? aCurrentTx : aTx;
       LOGGER.warn ("The inbound transaction '" +
-                   sbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sbdhInstanceID) +
                    "' is in status '" +
                    aFinalTx.getStatus ().getID () +
                    "'" +
@@ -334,9 +359,9 @@ public class OperationsController
     }
 
     LOGGER.info ("Closed the failed inbound transaction '" +
-                 sbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sbdhInstanceID) +
                  "'" +
-                 (StringHelper.isEmpty (note) ? "" : " with note '" + note + "'"));
+                 (StringHelper.isEmpty (note) ? "" : " with note '" + LogEscapeHelper.getEscaped (note) + "'"));
     final IInboundTransaction aUpdatedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
     return ResponseEntity.ok (InboundTransactionResponse.fromDomain (aUpdatedTx != null ? aUpdatedTx : aTx));
   }
@@ -390,12 +415,18 @@ public class OperationsController
   @Operation (summary = "Get the payload of an outbound transaction",
               description = "Returns the raw byte content of the document.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Payload content"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404",
                                  description = "Transaction or payload not found",
                                  content = @Content) })
   public ResponseEntity <byte []> getOutboundPayload (@Parameter (description = "SBDH Instance ID",
                                                                   required = true) @PathVariable ("sbdhInstanceID") final String sbdhInstanceID)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IOutboundTransactionManager aTxMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
     final IOutboundTransaction aTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
     if (aTx == null)
@@ -408,7 +439,7 @@ public class OperationsController
     }
     catch (final Exception ex)
     {
-      LOGGER.error ("Failed to read payload for outbound transaction " + sbdhInstanceID, ex);
+      LOGGER.error ("Failed to read payload for outbound transaction " + LogEscapeHelper.getEscaped (sbdhInstanceID), ex);
       return ResponseEntity.notFound ().build ();
     }
   }
@@ -429,6 +460,9 @@ public class OperationsController
   @Operation (summary = "Close a failed outbound transaction",
               description = "Marks an outbound transaction in status 'rejected' or 'permanently_failed' as handled by an operator, e.g. because the document was sent again or the failure was accepted. A closed transaction is archived with the next archival run. A failed transaction that is not closed is archived after 'archival.failed.delay' anyway. Rejected with 409 are: archived transactions, transactions in any other status, and transactions that are already closed.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Transaction closed"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The SBDH Instance ID contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404", description = "Transaction not found", content = @Content),
                    @ApiResponse (responseCode = "409",
                                  description = "The transaction is archived, not failed or already closed",
@@ -438,6 +472,9 @@ public class OperationsController
                                                                      @Parameter (description = "Optional note on how the failure was handled") @RequestParam (name = "note",
                                                                                                                                                               required = false) final String note)
   {
+    if (!ApiInputHelper.isValidSingleLine (sbdhInstanceID))
+      return ResponseEntity.badRequest ().build ();
+
     final IOutboundTransactionManager aTxMgr = APJdbcMetaManager.getOutboundTransactionMgr ();
     final IOutboundTransaction aTx = aTxMgr.getBySbdhInstanceID (sbdhInstanceID);
     if (aTx == null)
@@ -447,7 +484,7 @@ public class OperationsController
       if (aArchivedTx == null)
         return ResponseEntity.notFound ().build ();
 
-      LOGGER.warn ("The outbound transaction '" + sbdhInstanceID + "' is archived - not closing it");
+      LOGGER.warn ("The outbound transaction '" + LogEscapeHelper.getEscaped (sbdhInstanceID) + "' is archived - not closing it");
       return ResponseEntity.status (HttpStatus.CONFLICT).body (OutboundTransactionResponse.fromDomain (aArchivedTx));
     }
 
@@ -457,7 +494,7 @@ public class OperationsController
       final IOutboundTransaction aCurrentTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
       final IOutboundTransaction aFinalTx = aCurrentTx != null ? aCurrentTx : aTx;
       LOGGER.warn ("The outbound transaction '" +
-                   sbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sbdhInstanceID) +
                    "' is in status '" +
                    aFinalTx.getStatus ().getID () +
                    "'" +
@@ -467,9 +504,9 @@ public class OperationsController
     }
 
     LOGGER.info ("Closed the failed outbound transaction '" +
-                 sbdhInstanceID +
+                 LogEscapeHelper.getEscaped (sbdhInstanceID) +
                  "'" +
-                 (StringHelper.isEmpty (note) ? "" : " with note '" + note + "'"));
+                 (StringHelper.isEmpty (note) ? "" : " with note '" + LogEscapeHelper.getEscaped (note) + "'"));
     final IOutboundTransaction aUpdatedTx = aTxMgr.getBySbdhInstanceIDIncludingArchive (sbdhInstanceID);
     return ResponseEntity.ok (OutboundTransactionResponse.fromDomain (aUpdatedTx != null ? aUpdatedTx : aTx));
   }
@@ -503,14 +540,20 @@ public class OperationsController
   @Operation (summary = "Reset a circuit breaker",
               description = "Forgets the circuit breaker with the provided key, so that the next call creates a new, closed one from the current configuration. Use this if a suspended SMP or AP is known to be healthy again and the remaining open duration should not be waited out.")
   @ApiResponses ({ @ApiResponse (responseCode = "200", description = "Circuit breaker was reset"),
+                   @ApiResponse (responseCode = "400",
+                                 description = "The circuit breaker key contains control characters",
+                                 content = @Content),
                    @ApiResponse (responseCode = "404", description = "Circuit breaker not found", content = @Content) })
   public ResponseEntity <Void> resetCircuitBreaker (@Parameter (description = "Circuit breaker key, e.g. 'smp$https://smp.example.org'",
                                                                 required = true) @PathVariable ("circuitKey") final String circuitKey)
   {
+    if (!ApiInputHelper.isValidSingleLine (circuitKey))
+      return ResponseEntity.badRequest ().build ();
+
     if (!CircuitBreakerManager.reset (circuitKey))
       return ResponseEntity.notFound ().build ();
 
-    LOGGER.info ("The circuit breaker '" + circuitKey + "' was reset via the Operations API");
+    LOGGER.info ("The circuit breaker '" + LogEscapeHelper.getEscaped (circuitKey) + "' was reset via the Operations API");
     return ResponseEntity.ok ().build ();
   }
 }

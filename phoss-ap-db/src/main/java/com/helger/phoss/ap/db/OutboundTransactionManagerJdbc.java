@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import com.helger.annotation.Nonnegative;
 import com.helger.annotation.style.ReturnsMutableCopy;
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.log.LogEscapeHelper;
 import com.helger.base.state.ESuccess;
 import com.helger.base.tostring.ToStringGenerator;
 import com.helger.collection.commons.CommonsArrayList;
@@ -230,7 +231,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
     {
       if (aRows.size () == 1)
         return new OutboundTransactionRow (aRows.getFirstOrNull ());
-      LOGGER.warn ("Found " + aRows.size () + " transactions that all match the Transaction Identifier '" + sID + "'");
+      LOGGER.warn ("Found " + aRows.size () + " transactions that all match the Transaction Identifier '" + LogEscapeHelper.getEscaped (sID) + "'");
     }
     return null;
   }
@@ -260,7 +261,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
         LOGGER.warn ("Found " +
                      aRows.size () +
                      " archived transactions that all match the Transaction Identifier '" +
-                     sID +
+                     LogEscapeHelper.getEscaped (sID) +
                      "'");
     }
     return null;
@@ -310,7 +311,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
       LOGGER.warn ("Found " +
                    aRows.size () +
                    " transactions that all match the SBDH Instance Identifier '" +
-                   sSbdhInstanceID +
+                   LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                    "'");
     }
     return null;
@@ -341,7 +342,7 @@ public class OutboundTransactionManagerJdbc extends AbstractAPJdbcManager implem
         LOGGER.warn ("Found " +
                      aRows.size () +
                      " archived transactions that all match the SBDH Instance Identifier '" +
-                     sSbdhInstanceID +
+                     LogEscapeHelper.getEscaped (sSbdhInstanceID) +
                      "'");
     }
     return null;

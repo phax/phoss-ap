@@ -282,7 +282,7 @@ public class MlsController
                                                "with the ID and the SBDH Instance Identifier of the outbound MLS transaction), or " +
                                                "recorded only because of the MLS type of the transaction (status 'recorded')"),
                    @ApiResponse (responseCode = "400",
-                                 description = "Missing SBDH Instance Identifier, unknown response code, unknown status " +
+                                 description = "Missing SBDH Instance Identifier or one with control characters, unknown response code, unknown status " +
                                                "reason code, incomplete issue, or 'RE' without any issue"),
                    @ApiResponse (responseCode = "401",
                                  description = "Missing or invalid API token",
@@ -311,6 +311,11 @@ public class MlsController
 
     if (StringHelper.isEmpty (aRequest.getSbdhInstanceID ()))
       return _mlsSendResponse (HttpStatus.BAD_REQUEST, null, "invalid", "The field 'sbdhInstanceID' is mandatory");
+    if (!ApiInputHelper.isValidSingleLine (aRequest.getSbdhInstanceID ()))
+      return _mlsSendResponse (HttpStatus.BAD_REQUEST,
+                               null,
+                               "invalid",
+                               ApiInputHelper.getSingleLineErrorMessage ("sbdhInstanceID"));
 
     final EPeppolMLSResponseCode eResponseCode = EPeppolMLSResponseCode.getFromIDOrNull (aRequest.getResponseCode ());
     if (eResponseCode == null)

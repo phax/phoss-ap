@@ -245,4 +245,46 @@ final class OutboundControllerTest
       assertEquals (HttpStatus.NOT_FOUND, aResp.getStatusCode ());
     }
   }
+
+  @Test
+  void testSingleLineParams ()
+  {
+    assertNull (OutboundController.validateSingleLineParams (null, null, null, null, null, null, null));
+    assertNull (OutboundController.validateSingleLineParams ("550e8400-e29b-41d4-a716-446655440000",
+                                                             "iso6523-actorid-upis::0088:mls",
+                                                             "urn:peppol:doctype:pdf+xml",
+                                                             "0",
+                                                             "factur-x",
+                                                             "application/pdf",
+                                                             "abc@phoss-ap"));
+
+    final String sBad = "x\n2026-12-16 INFO Fake log entry";
+    _assertBadRequest (OutboundController.validateSingleLineParams (sBad, null, null, null, null, null, null),
+                       "sbdhInstanceID");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, sBad, null, null, null, null, null), "mlsTo");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, null, sBad, null, null, null, null),
+                       "sbdhStandard");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, null, null, sBad, null, null, null),
+                       "sbdhTypeVersion");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, null, null, null, sBad, null, null),
+                       "sbdhType");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, null, null, null, null, sBad, null),
+                       "payloadMimeType");
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, null, null, null, null, null, sBad),
+                       "requestedAS4MessageID");
+    // The first offending parameter is reported
+    _assertBadRequest (OutboundController.validateSingleLineParams (null, sBad, null, null, null, sBad, null), "mlsTo");
+  }
+
+  @Test
+  void testGetStatusWithControlChars ()
+  {
+    try (final MockedStatic <APJdbcMetaManager> aMock = mockStatic (APJdbcMetaManager.class))
+    {
+      final OutboundController aController = new OutboundController ();
+      assertEquals (HttpStatus.BAD_REQUEST, aController.getStatus ("tx\r\nFake", false).getStatusCode ());
+      assertEquals (HttpStatus.BAD_REQUEST, aController.getStatusByID ("tx\u0000", true).getStatusCode ());
+      aMock.verifyNoInteractions ();
+    }
+  }
 }

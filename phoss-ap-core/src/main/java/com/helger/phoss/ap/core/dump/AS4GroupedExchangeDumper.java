@@ -113,8 +113,8 @@ public class AS4GroupedExchangeDumper implements IAS4IncomingDumper, IAS4Outgoin
   }
 
   @Nullable
-  private static OutputStream _openAndWriteHeaders (@NonNull final File aFile,
-                                                    @Nullable final HttpHeaderMap aHeaders) throws IOException
+  private static OutputStream _openAndWriteHeaders (@NonNull final File aFile, @Nullable final HttpHeaderMap aHeaders)
+                                                                                                                       throws IOException
   {
     final OutputStream aOS = FileHelper.getBufferedOutputStream (aFile);
     if (aOS == null)
@@ -130,8 +130,7 @@ public class AS4GroupedExchangeDumper implements IAS4IncomingDumper, IAS4Outgoin
         final String sKey = aEntry.getKey ();
         for (final String sValue : aEntry.getValue ())
         {
-          final boolean bQuoteIfNecessary = false;
-          final String sUnifiedValue = HttpHeaderMap.getUnifiedValue (sValue, bQuoteIfNecessary);
+          final String sUnifiedValue = HttpHeaderMap.getUnifiedValue (sValue);
           final String sLine = sKey + HttpHeaderMap.SEPARATOR_KEY_VALUE + sUnifiedValue + CHttp.EOL;
           aOS.write (sLine.getBytes (CHttp.HTTP_CHARSET));
         }

@@ -1256,6 +1256,19 @@ public final class APCoreConfig
   }
 
   /**
+   * @return The maximum duration each database related health check (the AP database and the Peppol
+   *         Reporting backend) may take, before it is considered to be down. Never
+   *         <code>null</code>.
+   * @since 0.15.2
+   */
+  @NonNull
+  public static Duration getManagementHealthDatabaseTimeout ()
+  {
+    return _getDuration (APConfigurationProperties.MANAGEMENT_HEALTH_DATABASE_TIMEOUT,
+                         APConfigurationProperties.MANAGEMENT_HEALTH_DATABASE_TIMEOUT_DEFAULT);
+  }
+
+  /**
    * @return {@code true} if startup recovery of in-flight transactions is enabled. It resets all
    *         in-flight transactions immediately, so it must only be enabled in a single-instance
    *         deployment.

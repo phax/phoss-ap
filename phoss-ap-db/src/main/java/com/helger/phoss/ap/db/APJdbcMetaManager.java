@@ -16,6 +16,8 @@
  */
 package com.helger.phoss.ap.db;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.EnumSet;
 
 import org.jspecify.annotations.NonNull;
@@ -24,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.helger.annotation.style.UsedViaReflection;
+import com.helger.base.enforce.ValueEnforcer;
 import com.helger.base.exception.InitializationException;
 import com.helger.base.lang.clazz.ClassHelper;
 import com.helger.base.string.StringImplode;
@@ -173,6 +176,45 @@ public final class APJdbcMetaManager extends AbstractGlobalSingleton
       {
         LOGGER.error ("Error closing DataSource", ex);
       }
+    }
+  }
+
+  /**
+   * Check if a usable connection to the AP database can be obtained. A connection is taken from the
+   * connection pool and validated, so that a database that went down after the connection was
+   * pooled is detected as well. If this manager is not (or no longer) initialised, no connection is
+   * established and <code>false</code> is returned.
+   *
+   * @param nValidationTimeoutSeconds
+   *        The timeout in seconds for validating the connection. Must be &gt; 0, because 0 means "no
+   *        timeout" for the JDBC driver.
+   * @return <code>true</code> if a valid connection could be obtained, <code>false</code>
+   *         otherwise.
+   * @since 0.15.2
+   */
+  public static boolean isDBConnectionPossible (final int nValidationTimeoutSeconds)
+  {
+    ValueEnforcer.isGT0 (nValidationTimeoutSeconds, "ValidationTimeoutSeconds");
+
+    // Never trigger the initialisation from here
+    final APJdbcMetaManager aInstance = getGlobalSingletonIfInstantiated (APJdbcMetaManager.class);
+    if (aInstance == null)
+      return false;
+
+    final DataSourceProviderFromJdbcConfiguration aDSP = aInstance.m_aDSP;
+    if (aDSP == null)
+      return false;
+
+    try (final Connection aConnection = aDSP.getDataSource ().getConnection ())
+    {
+      // The connection may be a pooled one that was established before the database went down
+      return aConnection.isValid (nValidationTimeoutSeconds);
+    }
+    catch (final SQLException | RuntimeException ex)
+    {
+      if (LOGGER.isDebugEnabled ())
+        LOGGER.debug ("Failed to establish a usable database connection", ex);
+      return false;
     }
   }
 

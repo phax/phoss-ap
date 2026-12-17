@@ -190,6 +190,14 @@ public final class JdbcManagerIntegrationTest
   }
 
   @Test
+  public void testIsDBConnectionPossible ()
+  {
+    // Make sure the manager is initialised - the check itself never initialises it
+    assertNotNull (APJdbcMetaManager.getJdbcConfig ());
+    assertTrue (APJdbcMetaManager.isDBConnectionPossible (1));
+  }
+
+  @Test
   public void testOutboundCreateAndGetByID ()
   {
     final IOutboundTransactionManager aMgr = APJdbcMetaManager.getOutboundTransactionMgr ();

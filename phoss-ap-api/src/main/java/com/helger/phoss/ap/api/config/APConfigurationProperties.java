@@ -675,6 +675,10 @@ public final class APConfigurationProperties
   // Management
   public static final String MANAGEMENT_STATUS_ENABLED = "management.status.enabled";
   public static final boolean MANAGEMENT_STATUS_ENABLED_DEFAULT = true;
+  /** @since 0.15.2 */
+  public static final String MANAGEMENT_HEALTH_DATABASE_TIMEOUT = "management.health.database.timeout";
+  /** @since 0.15.2 */
+  public static final Duration MANAGEMENT_HEALTH_DATABASE_TIMEOUT_DEFAULT = Duration.ofSeconds (2);
 
   // Shutdown / Startup
   /** @since 0.9.0 */

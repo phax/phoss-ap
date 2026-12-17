@@ -65,6 +65,7 @@ import com.helger.phoss.ap.core.job.ClaimCleanupScheduler;
 import com.helger.phoss.ap.core.job.CleanupScheduler;
 import com.helger.phoss.ap.core.job.RetryScheduler;
 import com.helger.phoss.ap.core.phase4.APAS4ManagerFactory;
+import com.helger.phoss.ap.core.reporting.APPeppolReportHelper;
 import com.helger.phoss.ap.core.reporting.APPeppolReportingBackendManager;
 import com.helger.phoss.ap.core.startup.APStartupCheckManager;
 import com.helger.phoss.ap.core.startup.APStartupCheckRunner;
@@ -301,6 +302,9 @@ public class APServletInit
 
     // Initialize the Reporting Backend only once
     APPeppolReportingBackendManager.init (APConfigProvider.getConfig ());
+
+    // Create or migrate the Peppol Report tables now and not only on the first report run
+    APPeppolReportHelper.initPeppolReportStorage ();
   }
 
   /**

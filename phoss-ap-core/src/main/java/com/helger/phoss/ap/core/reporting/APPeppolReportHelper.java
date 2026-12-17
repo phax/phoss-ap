@@ -27,6 +27,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 import com.helger.base.enforce.ValueEnforcer;
+import com.helger.base.exception.InitializationException;
 import com.helger.base.io.nonblocking.NonBlockingByteArrayInputStream;
 import com.helger.base.numeric.mutable.MutableInt;
 import com.helger.base.state.ESuccess;
@@ -115,6 +116,28 @@ public final class APPeppolReportHelper
       throw new IllegalArgumentException ("The month value " + nRealMonth + " is in the future");
 
     return YearMonth.of (nRealYear, nRealMonth);
+  }
+
+  /**
+   * Run the Flyway migrations of the Peppol Report storage (configuration properties
+   * <code>peppol.report.*</code>). The migrations also run before each report run, but running them
+   * at startup makes sure the tables exist after deployment and that schema problems surface then
+   * and not only at the first report run.
+   *
+   * @throws InitializationException
+   *         if the Peppol Report storage could not be initialised.
+   * @since 0.15.2
+   */
+  public static void initPeppolReportStorage ()
+  {
+    try (final PeppolReportSQLHandler aHdl = new PeppolReportSQLHandler (APConfigProvider.getConfig ()))
+    {
+      LOGGER.info ("Initialised Peppol Report storage with table name prefix '" + aHdl.getTableNamePrefix () + "'");
+    }
+    catch (final RuntimeException ex)
+    {
+      throw new InitializationException ("Failed to init Peppol Report storage", ex);
+    }
   }
 
   /**

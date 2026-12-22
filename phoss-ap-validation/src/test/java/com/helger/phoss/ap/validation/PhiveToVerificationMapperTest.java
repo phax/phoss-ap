@@ -23,10 +23,13 @@ import static org.junit.Assert.assertTrue;
 
 import java.time.Duration;
 
+import javax.xml.transform.TransformerException;
+
 import com.helger.base.location.SimpleLocation;
 import com.helger.collection.commons.ICommonsList;
 import com.helger.diagnostics.error.IError;
 import com.helger.diagnostics.error.SingleError;
+import com.helger.diagnostics.error.level.EErrorLevel;
 import com.helger.diagnostics.error.list.ErrorList;
 import com.helger.io.resource.ClassPathResource;
 import com.helger.peppol.mls.CPeppolMLS;
@@ -43,8 +46,11 @@ import com.helger.phoss.ap.api.codelist.EVerificationIssueLevel;
 import com.helger.phoss.ap.api.codelist.EVerificationIssueType;
 import com.helger.phoss.ap.api.model.MlsOutcomeIssue;
 import com.helger.phoss.ap.api.model.VerificationIssue;
+import com.helger.schematron.svrl.SVRLResourceError.SVRLErrorBuilder;
+import com.helger.xml.transform.WrappedCollectingTransformErrorListener;
 
 import org.junit.Test;
+import org.xml.sax.SAXParseException;
 
 /**
  * Test class for class {@link PhiveToVerificationMapper}.
@@ -227,5 +233,51 @@ public final class PhiveToVerificationMapperTest
     assertSame (EPeppolMLSStatusReasonCode.BUSINESS_RULE_VIOLATION_FATAL, aMlsIssue.getStatusReasonCode ());
     assertEquals ("/Invoice/cbc:ID", aMlsIssue.getErrorField ());
     assertEquals ("[BR-CO-15] Sum mismatch", aMlsIssue.getDescription ());
+  }
+
+  @Test
+  public void testSaxonTransformationWarningIsDropped () throws Exception
+  {
+    // Exactly what phive does: Saxon reports its warnings to the ph-commons transform error listener
+    // (Saxon's XPathException extends TransformerException)
+    final ErrorList aErrorList = new ErrorList ();
+    new WrappedCollectingTransformErrorListener (aErrorList).warning (new TransformerException ("The attribute axis starting at a document node will never select anything"));
+    // A real Schematron warning (no linked exception) and a XSD warning (SAXParseException)
+    final IError aSchematronWarn = new SVRLErrorBuilder ("exists(cbc:Note)").errorLevel (EErrorLevel.WARN)
+                                                                            .errorID ("BR-W-01")
+                                                                            .errorFieldName ("/Invoice")
+                                                                            .errorText ("Soft warning")
+                                                                            .build ();
+    final IError aXsdWarn = SingleError.builderWarn ()
+                                       .errorText ("XSD warning")
+                                       .linkedException (new SAXParseException ("XSD warning", null))
+                                       .build ();
+    final ValidationResultList aList = new ValidationResultList (null);
+    aList.add (_result (EValidationType.XSD, EExtendedValidity.VALID, aXsdWarn));
+    aList.add (_result (EValidationType.SCHEMATRON_XSLT2,
+                        EExtendedValidity.VALID,
+                        aErrorList.getFirstOrNull (),
+                        aSchematronWarn));
+
+    final ICommonsList <VerificationIssue> aIssues = PhiveToVerificationMapper.toVerificationIssues (aList,
+                                                                                                     CPhossAP.DEFAULT_LOCALE);
+    assertEquals (2, aIssues.size ());
+    assertEquals ("XSD warning", aIssues.get (0).getDescription ());
+    assertEquals ("BR-W-01", aIssues.get (1).getCode ());
+  }
+
+  @Test
+  public void testTransformationErrorIsKept () throws Exception
+  {
+    // Only the warnings of the XSLT processor are dropped - an error must still be reported
+    final ErrorList aErrorList = new ErrorList ();
+    new WrappedCollectingTransformErrorListener (aErrorList).error (new TransformerException ("Failure"));
+    final ValidationResultList aList = new ValidationResultList (null);
+    aList.add (_result (EValidationType.SCHEMATRON_XSLT2, EExtendedValidity.INVALID, aErrorList.getFirstOrNull ()));
+
+    final ICommonsList <VerificationIssue> aIssues = PhiveToVerificationMapper.toVerificationIssues (aList,
+                                                                                                     CPhossAP.DEFAULT_LOCALE);
+    assertEquals (1, aIssues.size ());
+    assertSame (EVerificationIssueLevel.ERROR, aIssues.getFirstOrNull ().getLevel ());
   }
 }

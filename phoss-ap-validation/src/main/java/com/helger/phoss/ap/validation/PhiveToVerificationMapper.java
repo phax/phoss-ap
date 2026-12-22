@@ -18,6 +18,8 @@ package com.helger.phoss.ap.validation;
 
 import java.util.Locale;
 
+import javax.xml.transform.TransformerException;
+
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -103,11 +105,18 @@ public final class PhiveToVerificationMapper
     return new VerificationIssue (eLevel, eType, aError.getErrorID (), _location (aError), sDescription);
   }
 
+  /**
+   * Check if the provided error is a warning of the XSLT processor (Saxon) itself and not a finding
+   * of the validation. Saxon reports its warnings via {@code ErrorListener.warning}, which the
+   * ph-commons transform error listener used by phive turns into a WARN error with the
+   * {@link TransformerException} (Saxon's {@code XPathException}) as linked exception. Schematron
+   * findings ({@code SVRLResourceError}) have no linked exception and XSD warnings have a
+   * {@code SAXParseException}, so they are not affected. The error text is not evaluated, as it is
+   * meant for humans only.
+   */
   private static boolean _isSaxonTransformationWarning (@NonNull final IError aError)
   {
-    return aError.getErrorLevel ().isEQ (EErrorLevel.WARN) &&
-           "Transformation warning".equals (aError.getErrorText (CPhossAP.DEFAULT_LOCALE)) &&
-           aError.getLinkedException () != null;
+    return aError.getErrorLevel ().isEQ (EErrorLevel.WARN) && aError.getLinkedException () instanceof TransformerException;
   }
 
   /**

@@ -28,12 +28,15 @@ import java.net.UnknownHostException;
 import org.apache.hc.client5.http.HttpResponseException;
 import org.junit.Test;
 
+import com.helger.phase4.dynamicdiscovery.ESmpLookupErrorCode;
 import com.helger.phase4.dynamicdiscovery.Phase4SMPException;
+import com.helger.phase4.dynamicdiscovery.SMPRetryClassifier;
 import com.helger.phase4.util.Phase4Exception;
 import com.helger.smpclient.exception.SMPClientBadRequestException;
 import com.helger.smpclient.exception.SMPClientBadResponseException;
 import com.helger.smpclient.exception.SMPClientException;
 import com.helger.smpclient.exception.SMPClientHttpException;
+import com.helger.smpclient.exception.SMPClientNotFoundException;
 import com.helger.smpclient.exception.SMPClientSMPUnavailableException;
 import com.helger.smpclient.exception.SMPClientUnauthorizedException;
 
@@ -44,34 +47,7 @@ import com.helger.smpclient.exception.SMPClientUnauthorizedException;
  */
 public final class SmpLookupFailureClassifierTest
 {
-  private static final String IDS = "iso6523-actorid-upis::9915:test, " +
-                                    "busdox-docid-qns::urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0::2.1, " +
-                                    "cenbii-procid-ubl::urn:fdc:peppol.eu:2017:poacc:billing:01:1.0, " +
-                                    "peppol-transport-as4-v2_0";
-
-  /**
-   * The exact message created by {@code AS4EndpointDetailProviderPeppol.init} if the SMP returned
-   * no Service Metadata at all (this is what a HTTP 404 looks like).
-   */
-  private static final String MSG_NO_SERVICE_METADATA = "Failed to resolve SMP endpoint (" +
-                                                        IDS +
-                                                        ") [static] - server error";
-  /**
-   * The exact message created by {@code AS4EndpointDetailProviderPeppol.init} if the SMP returned
-   * Service Metadata without a matching endpoint.
-   */
-  private static final String MSG_NO_MATCHING_ENDPOINT = "Failed to resolve SMP endpoint (" +
-                                                         IDS +
-                                                         ") [static] - failed to select endpoint from ServiceMetadata";
-  /** Same as before, but for a wildcard document type. */
-  private static final String MSG_NO_MATCHING_ENDPOINT_WILDCARD = "Failed to resolve SMP endpoint (" +
-                                                                  IDS +
-                                                                  ") [wildcard] - failed to select endpoint from ServiceMetadata";
-  /**
-   * The exact message created by {@code AS4EndpointDetailProviderPeppol.init} if an
-   * {@link SMPClientException} was caught - note that it has no " - ..." suffix.
-   */
-  private static final String MSG_SMP_CLIENT_EXCEPTION = "Failed to resolve SMP endpoint (" + IDS + ")";
+  private static final String MSG = "Failed to resolve SMP endpoint (...)";
 
   private static ESmpLookupFailureKind _classify (final Phase4Exception aEx)
   {
@@ -80,16 +56,16 @@ public final class SmpLookupFailureClassifierTest
 
   private static Phase4SMPException _wrap (final SMPClientException aCause)
   {
-    // This is exactly what AS4EndpointDetailProviderPeppol.init does
-    return (Phase4SMPException) new Phase4SMPException (MSG_SMP_CLIENT_EXCEPTION, aCause).setRetryFeasible (false);
+    // This is exactly what the phase4 endpoint detail providers do
+    return (Phase4SMPException) new Phase4SMPException (SMPRetryClassifier.getErrorCode (aCause), MSG, aCause)
+                                                                                                              .setRetryFeasible (SMPRetryClassifier.isRetryFeasible (aCause));
   }
 
   @Test
   public void testNoServiceMetadataIsANegativeAnswer ()
   {
-    // A cause-less Phase4SMPException with retryFeasible == true - the phase4 default
-    final Phase4SMPException aEx = new Phase4SMPException (MSG_NO_SERVICE_METADATA);
-    assertTrue (aEx.isRetryFeasible ());
+    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException (ESmpLookupErrorCode.NO_SERVICE_METADATA,
+                                                                                MSG).setRetryFeasible (false);
     assertEquals (ESmpLookupFailureKind.NEGATIVE_ANSWER, _classify (aEx));
     assertTrue (_classify (aEx).isNegativeAnswer ());
     assertFalse (_classify (aEx).isSmpUnavailable ());
@@ -98,9 +74,40 @@ public final class SmpLookupFailureClassifierTest
   @Test
   public void testNoMatchingEndpointIsANegativeAnswer ()
   {
-    assertEquals (ESmpLookupFailureKind.NEGATIVE_ANSWER, _classify (new Phase4SMPException (MSG_NO_MATCHING_ENDPOINT)));
     assertEquals (ESmpLookupFailureKind.NEGATIVE_ANSWER,
-                  _classify (new Phase4SMPException (MSG_NO_MATCHING_ENDPOINT_WILDCARD)));
+                  _classify (new Phase4SMPException (ESmpLookupErrorCode.NO_MATCHING_ENDPOINT, MSG)));
+  }
+
+  @Test
+  public void testHttp404IsANegativeAnswer ()
+  {
+    // As created by AbstractGenericSMPClient.getConvertedException for an HTTP 404
+    assertEquals (ESmpLookupFailureKind.NEGATIVE_ANSWER,
+                  _classify (_wrap (new SMPClientNotFoundException (new HttpResponseException (404, "Not Found")))));
+  }
+
+  @Test
+  public void testMessageIsIrrelevant ()
+  {
+    // The message texts of phase4 before and after 4.9.0 - only the error code counts
+    assertEquals (ESmpLookupFailureKind.OTHER,
+                  _classify (new Phase4SMPException (ESmpLookupErrorCode.OTHER, MSG + " [static] - server error")));
+    assertEquals (ESmpLookupFailureKind.OTHER,
+                  _classify (new Phase4SMPException (ESmpLookupErrorCode.OTHER,
+                                                     MSG + " [static] - no ServiceMetadata found")));
+    assertEquals (ESmpLookupFailureKind.NEGATIVE_ANSWER,
+                  _classify (new Phase4SMPException (ESmpLookupErrorCode.NO_SERVICE_METADATA, "anything")));
+  }
+
+  @Test
+  public void testAllErrorCodesAreMapped ()
+  {
+    for (final ESmpLookupErrorCode e : ESmpLookupErrorCode.values ())
+    {
+      final ESmpLookupFailureKind eKind = _classify (new Phase4SMPException (e, MSG));
+      assertTrue (e.name (), e.isNegativeAnswer () == eKind.isNegativeAnswer ());
+      assertTrue (e.name (), (e == ESmpLookupErrorCode.SMP_UNAVAILABLE) == eKind.isSmpUnavailable ());
+    }
   }
 
   @Test
@@ -178,9 +185,8 @@ public final class SmpLookupFailureClassifierTest
     // E.g. from AS4EndpointDetailProviderPeppol.getReceiverAPCertificate
     assertEquals (ESmpLookupFailureKind.OTHER,
                   _classify (new Phase4Exception ("Failed to extract AP certificate from SMP endpoint: null")));
-    // A cause-less Phase4SMPException with an unknown message must not be guessed to be a
-    // negative answer
-    assertEquals (ESmpLookupFailureKind.OTHER, _classify (new Phase4SMPException ("Something else went wrong")));
-    assertEquals (ESmpLookupFailureKind.OTHER, _classify (new Phase4SMPException (MSG_SMP_CLIENT_EXCEPTION)));
+    // E.g. identifier or certificate mismatch
+    assertEquals (ESmpLookupFailureKind.OTHER,
+                  _classify (_wrap (new SMPClientException ("The SMP response contained the participant identifier ..."))));
   }
 }

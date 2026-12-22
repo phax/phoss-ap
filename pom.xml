@@ -81,7 +81,7 @@
     <ph-oton.version>10.11.0</ph-oton.version>
     <peppol-commons.version>13.4.1</peppol-commons.version>
     <phive.version>13.0.3</phive.version>
-    <phase4.version>4.9.3</phase4.version>
+    <phase4.version>4.9.4-SNAPSHOT</phase4.version>
     <ddd.version>1.0.0</ddd.version>
     <phorm-client.version>2.0.0</phorm-client.version>
     <peppol-reporting.version>5.1.0-SNAPSHOT</peppol-reporting.version>

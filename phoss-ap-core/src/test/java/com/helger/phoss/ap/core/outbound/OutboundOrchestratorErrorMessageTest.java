@@ -23,6 +23,7 @@ import java.security.cert.CertificateException;
 
 import org.junit.Test;
 
+import com.helger.phase4.dynamicdiscovery.ESmpLookupErrorCode;
 import com.helger.phase4.dynamicdiscovery.Phase4SMPException;
 import com.helger.smpclient.exception.SMPClientBadResponseException;
 
@@ -38,14 +39,16 @@ public final class OutboundOrchestratorErrorMessageTest
   {
     assertEquals ("Just a message", OutboundOrchestrator.getErrorMessageWithCauses (new Exception ("Just a message")));
     // No message at all
-    assertEquals ("IllegalStateException", OutboundOrchestrator.getErrorMessageWithCauses (new IllegalStateException ()));
+    assertEquals ("IllegalStateException",
+                  OutboundOrchestrator.getErrorMessageWithCauses (new IllegalStateException ()));
   }
 
   @Test
   public void testUntrustedSmpCertificate ()
   {
     // The exception chain of an SMP response signed by an untrusted certificate
-    final Phase4SMPException aEx = new Phase4SMPException ("Failed to resolve SMP endpoint (a, b, c, d)",
+    final Phase4SMPException aEx = new Phase4SMPException (ESmpLookupErrorCode.OTHER,
+                                                           "Failed to resolve SMP endpoint (a, b, c, d)",
                                                            new SMPClientBadResponseException ("Error in validating signature returned from SMP server",
                                                                                               new CertificateException ("The provided Certificate issuer 'CN=G2' is not in the list of trusted issuers")));
     assertEquals ("Failed to resolve SMP endpoint (a, b, c, d). Technical details: SMPClientBadResponseException: Error in validating signature returned from SMP server - CertificateException: The provided Certificate issuer 'CN=G2' is not in the list of trusted issuers",
@@ -56,7 +59,8 @@ public final class OutboundOrchestratorErrorMessageTest
   public void testCauseWithoutMessage ()
   {
     assertEquals ("Outer. Technical details: IllegalStateException",
-                  OutboundOrchestrator.getErrorMessageWithCauses (new Exception ("Outer", new IllegalStateException ())));
+                  OutboundOrchestrator.getErrorMessageWithCauses (new Exception ("Outer",
+                                                                                 new IllegalStateException ())));
   }
 
   @Test

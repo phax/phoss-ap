@@ -32,6 +32,7 @@ import org.junit.Test;
 import com.helger.config.ConfigFactory;
 import com.helger.config.fallback.ConfigWithFallback;
 import com.helger.config.fallback.IConfigWithFallback;
+import com.helger.phase4.dynamicdiscovery.ESmpLookupErrorCode;
 import com.helger.phase4.dynamicdiscovery.Phase4SMPException;
 import com.helger.phase4.util.Phase4Exception;
 import com.helger.phoss.ap.api.config.APConfigProvider;
@@ -53,7 +54,7 @@ public final class SmpLookupCircuitBreakerTest
 
   private static final String MSG_NOT_REGISTERED = "Failed to resolve SMP endpoint (iso6523-actorid-upis::9915:test, " +
                                                    "busdox-docid-qns::doctype, cenbii-procid-ubl::process, " +
-                                                   "peppol-transport-as4-v2_0) [static] - server error";
+                                                   "peppol-transport-as4-v2_0) [static] - no ServiceMetadata found";
 
   private IConfigWithFallback m_aOldConfig;
 
@@ -92,7 +93,8 @@ public final class SmpLookupCircuitBreakerTest
   @Test
   public void testManyNotRegisteredLookupsDoNotOpenTheCircuitBreaker ()
   {
-    final Phase4SMPException aEx = new Phase4SMPException (MSG_NOT_REGISTERED);
+    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException (ESmpLookupErrorCode.NO_SERVICE_METADATA,
+                                                                                MSG_NOT_REGISTERED).setRetryFeasible (false);
 
     // Way more than the failure threshold
     for (int i = 0; i < FAILURE_THRESHOLD * 4; ++i)
@@ -111,8 +113,9 @@ public final class SmpLookupCircuitBreakerTest
   {
     // A negative answer is never retried against the same SMP, independent of what phase4 reports
     // as "retry feasible"
-    final Phase4SMPException aEx = new Phase4SMPException (MSG_NOT_REGISTERED);
-    assertTrue ("phase4 reports a negative answer as retry feasible", aEx.isRetryFeasible ());
+    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException (ESmpLookupErrorCode.NO_SERVICE_METADATA,
+                                                                                MSG_NOT_REGISTERED).setRetryFeasible (false);
+    assertFalse ("phase4 reports a negative answer as retry not feasible", aEx.isRetryFeasible ());
     assertTrue (SmpLookupFailureClassifier.getFailureKind (aEx).isNegativeAnswer ());
     assertFalse (SmpLookupFailureClassifier.getFailureKind (aEx).isSmpUnavailable ());
   }
@@ -120,7 +123,8 @@ public final class SmpLookupCircuitBreakerTest
   @Test
   public void testRejectedLookupKeepsTheAttemptCountAndWaitsForTheRemainingDelay ()
   {
-    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException ("Failed to resolve SMP endpoint (x)",
+    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException (ESmpLookupErrorCode.SMP_UNAVAILABLE,
+                                                                                "Failed to resolve SMP endpoint (x)",
                                                                                 new SMPClientSMPUnavailableException (new SocketTimeoutException ("Read timed out"))).setRetryFeasible (false);
     for (int i = 0; i < FAILURE_THRESHOLD; ++i)
     {
@@ -150,7 +154,8 @@ public final class SmpLookupCircuitBreakerTest
   @Test
   public void testSmpUnavailableLookupsStillOpenTheCircuitBreaker ()
   {
-    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException ("Failed to resolve SMP endpoint (x)",
+    final Phase4SMPException aEx = (Phase4SMPException) new Phase4SMPException (ESmpLookupErrorCode.SMP_UNAVAILABLE,
+                                                                                "Failed to resolve SMP endpoint (x)",
                                                                                 new SMPClientSMPUnavailableException (new SocketTimeoutException ("Read timed out"))).setRetryFeasible (false);
     assertEquals (ESmpLookupFailureKind.SMP_UNAVAILABLE, SmpLookupFailureClassifier.getFailureKind (aEx));
 

@@ -107,7 +107,7 @@ public class OutboundSendingAttemptManagerJdbc extends AbstractAPJdbcManager imp
     return create (sOutboundTransactionID,
                    sAS4MessageID,
                    aAS4Timestamp,
-                   null,
+                   sReceiptMessageID,
                    null,
                    EAttemptStatus.SUCCESS,
                    null,

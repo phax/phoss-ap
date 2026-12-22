@@ -2569,6 +2569,11 @@ public final class JdbcManagerIntegrationTest
     // The requested AS4 message ID is used for sending
     assertNotNull (aAttemptMgr.createSuccess (sTxID, sRequestedAS4MessageID, _now (), "receipt-overrides", null));
     assertTrue (aAttemptMgr.containsAS4MessageIDIncludingArchive (sRequestedAS4MessageID));
+    // The receipt message ID must be persisted on the successful attempt
+    final ICommonsList <IOutboundSendingAttempt> aAttempts = aAttemptMgr.getByTransactionID (sTxID);
+    assertEquals (1, aAttempts.size ());
+    assertEquals (EAttemptStatus.SUCCESS, aAttempts.getFirstOrNull ().getAttemptStatus ());
+    assertEquals ("receipt-overrides", aAttempts.getFirstOrNull ().getReceiptMessageID ());
 
     // Archive the transaction - both values and both lookups must survive
     aTxMgr.updateStatusCompleted (sTxID, EOutboundStatus.SENT);

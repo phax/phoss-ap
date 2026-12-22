@@ -783,8 +783,6 @@ public final class OutboundOrchestrator
    * method does not update the transaction status or notify handlers - the caller decides the
    * follow-up action based on the returned {@link SmpLookupResult}.
    *
-   * @param sRealLogPrefix
-   *        Log message prefix. May not be <code>null</code>.
    * @param aReceiverID
    *        The receiver participant identifier to look up. May not be <code>null</code>.
    * @param aDocTypeID
@@ -798,8 +796,7 @@ public final class OutboundOrchestrator
    * @return The classified lookup result. Never <code>null</code>.
    */
   @NonNull
-  private static SmpLookupResult _performSmpLookup (@NonNull final String sRealLogPrefix,
-                                                    @NonNull final IParticipantIdentifier aReceiverID,
+  private static SmpLookupResult _performSmpLookup (@NonNull final IParticipantIdentifier aReceiverID,
                                                     @NonNull final IDocumentTypeIdentifier aDocTypeID,
                                                     @NonNull final IProcessIdentifier aProcessID,
                                                     @NonNull final ISMLInfo aSMLInfo,
@@ -1366,8 +1363,7 @@ public final class OutboundOrchestrator
         else
         {
           // Perform SMP lookup for the primary (effective) receiver
-          SmpLookupResult aLookupResult = _performSmpLookup (sRealLogPrefix,
-                                                             aEffectiveReceiverID,
+          SmpLookupResult aLookupResult = _performSmpLookup (aEffectiveReceiverID,
                                                              aDocTypeID,
                                                              aProcessID,
                                                              aSMLInfo,
@@ -1396,8 +1392,7 @@ public final class OutboundOrchestrator
             // Retry the lookup against the default SPID receiver
             aEffectiveReceiverID = aEffectiveMlsFallback.getFallbackReceiverID ();
             aSendingReport.setReceiverID (aEffectiveReceiverID);
-            aLookupResult = _performSmpLookup (sRealLogPrefix,
-                                               aEffectiveReceiverID,
+            aLookupResult = _performSmpLookup (aEffectiveReceiverID,
                                                aDocTypeID,
                                                aProcessID,
                                                aSMLInfo,

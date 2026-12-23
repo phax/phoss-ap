@@ -30,6 +30,9 @@
 -- * outbound_transaction_archive (sbdh_instance_id) and inbound_transaction_archive
 --   (sbdh_instance_id): the lookup by SBDH Instance Identifier including the archive. The live
 --   tables already have these indices.
+-- * inbound_transaction (received_dt) and inbound_transaction_archive (received_dt): the default
+--   sort order (newest first) and the reception date range filter of the paged list of inbound
+--   transactions (issue #162).
 
 CREATE INDEX idx_outbound_status_mls_compl ON outbound_transaction (status, mls_status, completed_dt);
 CREATE INDEX idx_inbound_status_mls_as4_ts ON inbound_transaction (status, mls_response_code, as4_timestamp);
@@ -39,3 +42,6 @@ CREATE INDEX idx_inbnd_att_arch_tx         ON inbound_forwarding_attempt_archive
 
 CREATE INDEX idx_outbnd_arch_sbdh_inst_id  ON outbound_transaction_archive (sbdh_instance_id);
 CREATE INDEX idx_inbnd_arch_sbdh_inst_id   ON inbound_transaction_archive (sbdh_instance_id);
+
+CREATE INDEX idx_inbound_received_dt       ON inbound_transaction (received_dt);
+CREATE INDEX idx_inbnd_arch_received_dt    ON inbound_transaction_archive (received_dt);
